@@ -489,6 +489,16 @@ static inline bool system_supports_32bit_el0(void)
 	return cpus_have_const_cap(ARM64_HAS_32BIT_EL0);
 }
 
+/* The Access flag is set by hardware (see __cpu_setup()) */
+static inline bool cpu_has_hw_af(void)
+{
+	if (!IS_ENABLED(CONFIG_ARM64_HW_AFDBM))
+		return false;
+
+	return cpuid_feature_extract_unsigned_field(read_cpuid(ID_AA64MMFR1_EL1),
+						    ID_AA64MMFR1_HADBS_SHIFT);
+}
+
 static inline bool system_supports_mixed_endian_el0(void)
 {
 	return id_aa64mmfr0_mixed_endian_el0(read_sanitised_ftr_reg(SYS_ID_AA64MMFR0_EL1));
