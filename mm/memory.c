@@ -3170,12 +3170,32 @@ static void lru_gen_exit_fault(void)
 {
 	current->in_lru_fault = false;
 }
+
+static void lru_gen_swap_refault(struct page *page, swp_entry_t entry)
+{
+	void *item;
+	struct address_space *mapping = swap_address_space(entry);
+	pgoff_t index = swp_offset(entry);
+
+	if (!lru_gen_enabled())
+		return;
+
+	rcu_read_lock();
+	item = xa_load(&mapping->i_pages, index);
+	rcu_read_unlock();
+	if (xa_is_value(item))
+		lru_gen_refault(page, item);
+}
 #else
 static void lru_gen_enter_fault(struct vm_area_struct *vma)
 {
 }
 
 static void lru_gen_exit_fault(void)
+{
+}
+
+static void lru_gen_swap_refault(struct page *page, swp_entry_t entry)
 {
 }
 #endif /* CONFIG_LRU_GEN */
