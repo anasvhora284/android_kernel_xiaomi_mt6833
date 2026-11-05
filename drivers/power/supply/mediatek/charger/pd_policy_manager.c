@@ -1501,7 +1501,7 @@ static int usbpd_check_plugout(struct usbpd_pm *pdpm)
 	ret = power_supply_get_property(pdpm->usb_psy,
 			POWER_SUPPLY_PROP_ONLINE, &val);
 	if (!ret) {
-        if (!val.intval) {
+        if (!val.intval && (pdpm->is_cp_ok || pdpm->cp.charge_enabled)) {
             pdpm->is_cp_ok = false;
             usbpd_pm_enable_cp(pdpm, false);
             usbpd_pm_check_cp_enabled(pdpm);
@@ -1513,6 +1513,15 @@ static int usbpd_check_plugout(struct usbpd_pm *pdpm)
     }
     
     return ret;
+}
+
+/* power_supply_notifier is an atomic chain (rcu_read_lock): the plug-out check does
+ * I2C transfers to the charge pump (sc8551), which may sleep, so run it from a work item. */
+static void usbpd_plugout_work(struct work_struct *work)
+{
+	struct usbpd_pm *pdpm = container_of(work, struct usbpd_pm, plugout_work);
+
+	usbpd_check_plugout(pdpm);
 }
 
 static int usbpd_psy_notifier_cb(struct notifier_block *nb, 
@@ -1539,7 +1548,7 @@ static int usbpd_psy_notifier_cb(struct notifier_block *nb,
 		|| !pdpm->tcpc || !pdpm->sw_chg)
 		return NOTIFY_OK;
 
-	usbpd_check_plugout(pdpm);
+	schedule_work(&pdpm->plugout_work);
 
 	if (psy == pdpm->cp_psy || psy == pdpm->usb_psy) {
 		spin_lock_irqsave(&pdpm->psy_change_lock, flags);
@@ -1569,6 +1578,7 @@ static int __init usbpd_pm_init(void)
 
 	INIT_WORK(&pdpm->cp_psy_change_work, cp_psy_change_work);
 	INIT_WORK(&pdpm->usb_psy_change_work, usb_psy_change_work);
+	INIT_WORK(&pdpm->plugout_work, usbpd_plugout_work);
 
 	spin_lock_init(&pdpm->psy_change_lock);
 
