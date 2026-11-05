@@ -162,7 +162,7 @@ static struct SSMR_Feature _ssmr_feats[__MAX_NR_SSMR_FEATURES] = {
 		.scheme_flag = TUI_FLAGS
 	},
 #endif
-#ifdef CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT
+#if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT) && defined(CONFIG_MTK_WFD_SMEM_SUPPORT)
 	[SSMR_FEAT_WFD] = {
 		.dt_prop_name = "wfd-size",
 		.feat_name = "wfd",
