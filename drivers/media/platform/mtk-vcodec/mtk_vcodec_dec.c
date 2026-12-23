@@ -2426,6 +2426,8 @@ static void vb2ops_vdec_buf_cleanup(struct vb2_buffer *vb)
 		struct mtk_video_dec_buf, vb);
 
 	ctx = vb2_get_drv_priv(vb->vb2_queue);
+	mtk_vcodec_forget_id(V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type) ?
+		ctx->bs_ids : ctx->fb_ids, vb);
 	if (vb->vb2_queue->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
 		!vb2_is_streaming(vb->vb2_queue)) {
 		mutex_lock(&ctx->buf_lock);

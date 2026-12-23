@@ -553,7 +553,18 @@ static inline u64 mtk_vcodec_buf_to_id(void **ids, unsigned int index,
 /* id comes from the daemon; NULL for anything never handed out */
 static inline void *mtk_vcodec_id_to_buf(void **ids, u64 id)
 {
-	return id <= VB2_MAX_FRAME ? ids[id] : NULL;
+	return id <= VB2_MAX_FRAME ? READ_ONCE(ids[id]) : NULL;
+}
+
+/*
+ * Forget a buffer that vb2 is about to free, so a stale id cannot reach it.
+ * vb2 also runs buf_cleanup when a streaming buffer changes dmabuf; the buffer
+ * survives that and the daemon may still return its id, so keep it then.
+ */
+static inline void mtk_vcodec_forget_id(void **ids, struct vb2_buffer *vb)
+{
+	if (!vb2_is_streaming(vb->vb2_queue))
+		WRITE_ONCE(ids[vb->index + 1], NULL);
 }
 
 /*

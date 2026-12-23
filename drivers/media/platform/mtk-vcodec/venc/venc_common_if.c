@@ -360,8 +360,10 @@ static void venc_get_free_buffers(struct venc_inst *inst,
 			     struct ring_input_list *list,
 			     struct venc_done_result *pResult)
 {
-	if (list->count == 0 || list->read_idx < 0 ||
-		list->read_idx >= VENC_MAX_FB_NUM) {
+	/* the daemon can write this memory: read the index once */
+	u32 idx = READ_ONCE(list->read_idx);
+
+	if (list->count == 0 || idx >= VENC_MAX_FB_NUM) {
 		mtk_vcodec_debug(inst, "[FB] there is no free buffers");
 		pResult->bs_va = 0;
 		pResult->frm_va = 0;
@@ -370,12 +372,12 @@ static void venc_get_free_buffers(struct venc_inst *inst,
 		return;
 	}
 
-	pResult->bs_size = list->bs_size[list->read_idx];
-	pResult->is_key_frm = list->is_key_frm[list->read_idx];
+	pResult->bs_size = list->bs_size[idx];
+	pResult->is_key_frm = list->is_key_frm[idx];
 	pResult->bs_va = (unsigned long)mtk_vcodec_id_to_buf(inst->ctx->bs_ids,
-		list->venc_bs_va_list[list->read_idx]);
+		READ_ONCE(list->venc_bs_va_list[idx]));
 	pResult->frm_va = (unsigned long)mtk_vcodec_id_to_buf(inst->ctx->fb_ids,
-		list->venc_fb_va_list[list->read_idx]);
+		READ_ONCE(list->venc_fb_va_list[idx]));
 
 	mtk_vcodec_debug(inst, "bsva %lx frva %lx bssize %d iskey %d",
 		pResult->bs_va,
@@ -383,8 +385,7 @@ static void venc_get_free_buffers(struct venc_inst *inst,
 		pResult->bs_size,
 		pResult->is_key_frm);
 
-	list->read_idx = (list->read_idx == VENC_MAX_FB_NUM - 1U) ?
-			 0U : list->read_idx + 1U;
+	list->read_idx = (idx == VENC_MAX_FB_NUM - 1U) ? 0U : idx + 1U;
 	list->count--;
 }
 

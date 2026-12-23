@@ -26,6 +26,7 @@
 static void put_fb_to_free(struct vdec_inst *inst, struct vdec_fb *fb)
 {
 	struct ring_fb_list *list;
+	u32 idx;
 
 	if (fb != NULL) {
 		list = &inst->vsi->list_free;
@@ -39,16 +40,15 @@ static void put_fb_to_free(struct vdec_inst *inst, struct vdec_fb *fb)
 						 fb->fb_base[0].va,
 						 (u64)fb->fb_base[1].dma_addr);
 
-		/* write_idx is in memory the daemon can write */
-		if (list->write_idx >= DEC_MAX_FB_NUM) {
-			mtk_vcodec_err(inst, "[FB] bad write_idx %u",
-				list->write_idx);
+		/* the daemon can write this memory: read the index once */
+		idx = READ_ONCE(list->write_idx);
+		if (idx >= DEC_MAX_FB_NUM) {
+			mtk_vcodec_err(inst, "[FB] bad write_idx %u", idx);
 			return;
 		}
-		list->fb_list[list->write_idx].vdec_fb_va =
+		list->fb_list[idx].vdec_fb_va =
 			mtk_vcodec_buf_to_id(inst->ctx->fb_ids, fb->index, fb);
-		list->write_idx = (list->write_idx == DEC_MAX_FB_NUM - 1U) ?
-						  0U : list->write_idx + 1U;
+		list->write_idx = (idx == DEC_MAX_FB_NUM - 1U) ? 0U : idx + 1U;
 		list->count++;
 	}
 }
@@ -276,21 +276,21 @@ static void vdec_get_bs(struct vdec_inst *inst,
 						struct mtk_vcodec_mem **out_bs)
 {
 	struct mtk_vcodec_mem *bs;
+	u32 idx = READ_ONCE(list->read_idx);
 
-	if (list->count == 0 || list->read_idx >= DEC_MAX_BS_NUM) {
+	if (list->count == 0 || idx >= DEC_MAX_BS_NUM) {
 		mtk_vcodec_debug(inst, "[BS] there is no bs");
 		*out_bs = NULL;
 		return;
 	}
 
 	bs = mtk_vcodec_id_to_buf(inst->ctx->bs_ids,
-		list->vdec_bs_va_list[list->read_idx]);
+		READ_ONCE(list->vdec_bs_va_list[idx]));
 
 	*out_bs = bs;
 	mtk_vcodec_debug(inst, "[BS] get free bs %p", bs);
 
-	list->read_idx = (list->read_idx == DEC_MAX_BS_NUM - 1) ?
-					 0 : list->read_idx + 1;
+	list->read_idx = (idx == DEC_MAX_BS_NUM - 1) ? 0 : idx + 1;
 	list->count--;
 }
 
@@ -299,8 +299,9 @@ static void vdec_get_fb(struct vdec_inst *inst,
 	bool disp_list, struct vdec_fb **out_fb)
 {
 	struct vdec_fb *fb;
+	u32 idx = READ_ONCE(list->read_idx);
 
-	if (list->count == 0 || list->read_idx >= DEC_MAX_FB_NUM) {
+	if (list->count == 0 || idx >= DEC_MAX_FB_NUM) {
 		mtk_vcodec_debug(inst, "[FB] there is no %s fb",
 						 disp_list ? "disp" : "free");
 		*out_fb = NULL;
@@ -308,21 +309,20 @@ static void vdec_get_fb(struct vdec_inst *inst,
 	}
 
 	fb = mtk_vcodec_id_to_buf(inst->ctx->fb_ids,
-		list->fb_list[list->read_idx].vdec_fb_va);
+		READ_ONCE(list->fb_list[idx].vdec_fb_va));
 	if (fb != NULL) {
-		fb->timestamp = list->fb_list[list->read_idx].timestamp;
+		fb->timestamp = list->fb_list[idx].timestamp;
 		if (disp_list)
 			fb->status |= FB_ST_DISPLAY;
 		else
 			fb->status |= FB_ST_FREE;
 		mtk_vcodec_debug(inst, "[FB] get %s fb st=%d ts=%llu",
 			disp_list ? "disp" : "free", fb->status,
-			list->fb_list[list->read_idx].timestamp);
+			list->fb_list[idx].timestamp);
 	}
 	*out_fb = fb;
 
-	list->read_idx = (list->read_idx == DEC_MAX_FB_NUM - 1U) ?
-					 0U : list->read_idx + 1U;
+	list->read_idx = (idx == DEC_MAX_FB_NUM - 1U) ? 0U : idx + 1U;
 	list->count--;
 }
 

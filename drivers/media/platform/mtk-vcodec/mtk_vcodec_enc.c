@@ -1961,6 +1961,14 @@ static void vb2ops_venc_stop_streaming(struct vb2_queue *q)
 	}
 }
 
+static void vb2ops_venc_buf_cleanup(struct vb2_buffer *vb)
+{
+	struct mtk_vcodec_ctx *ctx = vb2_get_drv_priv(vb->vb2_queue);
+
+	mtk_vcodec_forget_id(V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type) ?
+		ctx->fb_ids : ctx->bs_ids, vb);
+}
+
 static const struct vb2_ops mtk_venc_vb2_ops = {
 	.queue_setup            = vb2ops_venc_queue_setup,
 	.buf_prepare            = vb2ops_venc_buf_prepare,
@@ -1968,6 +1976,7 @@ static const struct vb2_ops mtk_venc_vb2_ops = {
 	.wait_prepare           = vb2_ops_wait_prepare,
 	.wait_finish            = vb2_ops_wait_finish,
 	.buf_finish             = vb2ops_venc_buf_finish,
+	.buf_cleanup            = vb2ops_venc_buf_cleanup,
 	.start_streaming        = vb2ops_venc_start_streaming,
 	.stop_streaming         = vb2ops_venc_stop_streaming,
 };
