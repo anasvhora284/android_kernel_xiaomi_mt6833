@@ -19,6 +19,40 @@
 #include <linux/videodev2.h>
 #include <linux/v4l2-controls.h>
 
+/*
+ * Wire format of the 64-bit vpud (MediaTek 6.6 driver). All structs shared
+ * with it are size-checked below their definitions.
+ */
+#define VCU_IPIMSG_SIZE_CHECK(type, size) \
+	_Static_assert(sizeof(struct type) == (size), #type " size")
+
+/* entries in the shared buffer rings; not VIDEO_MAX_FRAME */
+#define VCU_RING_SIZE 64
+
+/* codec id the daemon asks to be confirmed (CHECK_CODEC_ID) */
+enum mtk_codec_type {
+	VDEC_VENC_UNKNOWN = 0,
+	VDEC_H264,
+	VDEC_H265,
+	VDEC_HEIF,
+	VDEC_VP8,
+	VDEC_VP9,
+	VDEC_MPEG4,
+	VDEC_H263,
+	VDEC_MPEG12,
+	VDEC_WMV,
+	VDEC_RV30,
+	VDEC_RV40,
+	VDEC_AV1,
+	VENC_H264,
+	VENC_H265,
+	VENC_HEIF,
+	VENC_VP8,
+	VENC_MPEG4,
+	VENC_HYBRID_H264,
+	VENC_H263,
+};
+
 enum mtk_venc_hw_id {
 	MTK_VENC_CORE_0 = 0,
 	MTK_VENC_CORE_1 = 1,
@@ -44,7 +78,9 @@ struct mtk_video_fmt {
 	__u32	fourcc;
 	__u32	type;   /* enum mtk_fmt_type */
 	__u32	num_planes;
+	__u32	reserved;
 };
+VCU_IPIMSG_SIZE_CHECK(mtk_video_fmt, 16);
 
 /**
  * struct mtk_codec_framesizes - Structure used to store information about
@@ -54,8 +90,10 @@ struct mtk_codec_framesizes {
 	__u32	fourcc;
 	__u32	profile;
 	__u32	level;
+	__u32	reserved;
 	struct	v4l2_frmsize_stepwise	stepwise;
 };
+VCU_IPIMSG_SIZE_CHECK(mtk_codec_framesizes, 40);
 
 
 struct mtk_color_desc {
@@ -119,36 +157,8 @@ struct vdec_pic_info {
 	__u32 bitdepth;
 	__u32 layout_mode;
 	__u32 fourcc;
+	__u32 field;
 };
-
-/**
- * struct vdec_dec_info - decode information
- * @dpb_sz		: decoding picture buffer size
- * @vdec_changed_info  : some changed flags
- * @bs_dma		: Input bit-stream buffer dma address
- * @bs_fd               : Input bit-stream buffer dmabuf fd
- * @fb_dma		: Y frame buffer dma address
- * @fb_fd             : Y frame buffer dmabuf fd
- * @vdec_bs_va		: VDEC bitstream buffer struct virtual address
- * @vdec_fb_va		: VDEC frame buffer struct virtual address
- * @fb_num_planes	: frame buffer plane count
- * @reserved		: reserved variable for 64bit align
- */
-struct vdec_dec_info {
-	__u32 dpb_sz;
-	__u32 vdec_changed_info;
-	__u64 bs_dma;
-	__u64 bs_fd;
-	__u64 fb_dma[VIDEO_MAX_PLANES];
-	__u64 fb_fd[VIDEO_MAX_PLANES];
-	__u64 vdec_bs_va;
-	__u64 vdec_fb_va;
-	__u32 fb_num_planes;
-	__u32 index;
-	__u32 wait_key_frame;
-	__u32 error_map;
-	__u64 timestamp;
-	__u32 queued_frame_buf_count;
-};
+VCU_IPIMSG_SIZE_CHECK(vdec_pic_info, 64);
 
 #endif

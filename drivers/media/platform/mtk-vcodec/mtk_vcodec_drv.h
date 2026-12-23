@@ -395,6 +395,12 @@ struct mtk_vcodec_ctx {
 	struct v4l2_m2m_ctx *m2m_ctx;
 	struct mtk_q_data q_data[2];
 	int id;
+	/*
+	 * Buffers named to the daemon by id (vb2 index + 1) in the shared
+	 * rings. Decoder: bitstream / frame. Encoder: bitstream / source.
+	 */
+	void *bs_ids[VB2_MAX_FRAME + 1];
+	void *fb_ids[VB2_MAX_FRAME + 1];
 	enum mtk_instance_state state;
 	enum mtk_dec_param dec_param_change;
 	struct mtk_dec_params dec_params;
@@ -492,6 +498,9 @@ struct mtk_vcodec_dev {
 	struct platform_device *plat_dev;
 	struct platform_device *vcu_plat_dev;
 	struct list_head ctx_list;
+	/* instances a daemon message may name, protected by vcu_mutex */
+	struct list_head vcu_list;
+	struct mutex vcu_mutex;
 	spinlock_t irqlock;
 	struct mtk_vcodec_ctx *curr_dec_ctx[MTK_VDEC_HW_NUM];
 	struct mtk_vcodec_ctx *curr_enc_ctx[MTK_VENC_HW_NUM];
@@ -531,6 +540,49 @@ struct mtk_vcodec_dev {
 	int enc_cnt;
 	enum venc_lock enc_hw_locked[MTK_VENC_HW_NUM];
 };
+
+static inline u64 mtk_vcodec_buf_to_id(void **ids, unsigned int index,
+	void *buf)
+{
+	if (buf == NULL || index >= VB2_MAX_FRAME)
+		return 0;
+	ids[index + 1] = buf;
+	return index + 1;
+}
+
+/* id comes from the daemon; NULL for anything never handed out */
+static inline void *mtk_vcodec_id_to_buf(void **ids, u64 id)
+{
+	return id <= VB2_MAX_FRAME ? ids[id] : NULL;
+}
+
+/*
+ * List an instance so daemon messages can find it. entry->next is NULL while
+ * it is not listed. Returns false if it already was.
+ */
+static inline bool mtk_vcodec_vcu_link(struct mtk_vcodec_dev *dev,
+	struct list_head *entry)
+{
+	bool added;
+
+	mutex_lock(&dev->vcu_mutex);
+	added = entry->next == NULL;
+	if (added)
+		list_add(entry, &dev->vcu_list);
+	mutex_unlock(&dev->vcu_mutex);
+	return added;
+}
+
+static inline void mtk_vcodec_vcu_unlink(struct mtk_vcodec_dev *dev,
+	struct list_head *entry)
+{
+	mutex_lock(&dev->vcu_mutex);
+	if (entry->next != NULL) {
+		list_del(entry);
+		entry->next = NULL;
+	}
+	mutex_unlock(&dev->vcu_mutex);
+}
 
 static inline struct mtk_vcodec_ctx *fh_to_ctx(struct v4l2_fh *fh)
 {

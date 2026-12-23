@@ -41,7 +41,7 @@ struct venc_vcu_inst {
 	int failure;
 	int bs_size;
 	int is_key_frm;
-	unsigned int inst_addr;
+	u64 inst_addr;
 	void *vsi;
 	enum ipi_id id;
 	struct mtk_vcodec_ctx *ctx;
@@ -50,6 +50,10 @@ struct venc_vcu_inst {
 	int daemon_pid;
 	ipi_handler_t handler;
 	struct mutex *ctx_ipi_binding;
+	struct list_head list;		/* in mtk_vcodec_dev.vcu_list */
+	/* destination of the query in flight, NULL otherwise */
+	void *query_out;
+	unsigned int query_id;
 };
 int vcu_enc_ipi_handler(void *data, unsigned int len, void *priv);
 int vcu_enc_init(struct venc_vcu_inst *vcu);

@@ -2298,7 +2298,8 @@ static int mtk_venc_param_change(struct mtk_vcodec_ctx *ctx)
 				ctx->id,
 				mtk_buf->vb.vb2_buf.index,
 				mtk_buf->enc_params.maxrefpnum);
-		ret |= venc_if_set_param(ctx,
+		/* no daemon equivalent: do not fail the session */
+		venc_if_set_param(ctx,
 					VENC_SET_PARAM_MAX_REFP_NUM,
 					&enc_prm);
 	}
@@ -2310,7 +2311,8 @@ static int mtk_venc_param_change(struct mtk_vcodec_ctx *ctx)
 				ctx->id,
 				mtk_buf->vb.vb2_buf.index,
 				mtk_buf->enc_params.refpdistance);
-		ret |= venc_if_set_param(ctx,
+		/* no daemon equivalent: do not fail the session */
+		venc_if_set_param(ctx,
 					VENC_SET_PARAM_REFP_DISTANCE,
 					&enc_prm);
 	}
@@ -2322,7 +2324,8 @@ static int mtk_venc_param_change(struct mtk_vcodec_ctx *ctx)
 				ctx->id,
 				mtk_buf->vb.vb2_buf.index,
 				mtk_buf->enc_params.refpfrmnum);
-		ret |= venc_if_set_param(ctx,
+		/* no daemon equivalent: do not fail the session */
+		venc_if_set_param(ctx,
 					VENC_SET_PARAM_REFP_FRMNUM,
 					&enc_prm);
 	}

@@ -34,50 +34,52 @@ static unsigned int venc_h265_get_profile(struct venc_inst *inst,
 {
 	switch (profile) {
 	case V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN:
-		return 2;
+		return 1;
 	case V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10:
-		return 4;
+		return 2;
 	case V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_STILL_PICTURE:
-		return 8;
+		return 4;
 	default:
 		mtk_vcodec_debug(inst, "unsupported profile %d", profile);
-		return 0;
+		return 1;
 	}
 }
 
 static unsigned int venc_h265_get_level(struct venc_inst *inst,
 	unsigned int level, unsigned int tier)
 {
+	unsigned int high = (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 0 : 1;
+
 	switch (level) {
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_1:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 0 : 1;
+		return 2 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_2:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 2 : 3;
+		return 8 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_2_1:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 4 : 5;
+		return 10 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_3:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 6 : 7;
+		return 13 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_3_1:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 8 : 9;
+		return 15 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_4:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 10 : 11;
+		return 18 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_4_1:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 12 : 13;
+		return 20 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_5:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 14 : 15;
+		return 23 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_5_1:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 16 : 17;
+		return 25 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_5_2:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 18 : 19;
+		return 27 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_6:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 20 : 21;
+		return 29 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_6_1:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 22 : 23;
+		return 31 + high;
 	case V4L2_MPEG_VIDEO_HEVC_LEVEL_6_2:
-		return (tier == V4L2_MPEG_VIDEO_HEVC_TIER_MAIN) ? 24 : 25;
+		return 33 + high;
 	default:
 		mtk_vcodec_debug(inst, "unsupported level %d", level);
-		return 26;
+		return 25;
 	}
 }
 
@@ -127,6 +129,28 @@ static unsigned int venc_mpeg4_get_level(struct venc_inst *inst,
 	}
 }
 
+static u64 venc_bs_id(struct venc_inst *inst, struct mtk_vcodec_mem *bs_buf)
+{
+	struct mtk_video_enc_buf *buf;
+
+	if (bs_buf == NULL)
+		return 0;
+	buf = container_of(bs_buf, struct mtk_video_enc_buf, bs_buf);
+	return mtk_vcodec_buf_to_id(inst->ctx->bs_ids,
+		buf->vb.vb2_buf.index, bs_buf);
+}
+
+static u64 venc_frm_id(struct venc_inst *inst, struct venc_frm_buf *frm_buf)
+{
+	struct mtk_video_enc_buf *buf;
+
+	if (frm_buf == NULL)
+		return 0;
+	buf = container_of(frm_buf, struct mtk_video_enc_buf, frm_buf);
+	return mtk_vcodec_buf_to_id(inst->ctx->fb_ids,
+		buf->vb.vb2_buf.index, frm_buf);
+}
+
 static int venc_encode_header(struct venc_inst *inst,
 	struct mtk_vcodec_mem *bs_buf,
 	unsigned int *bs_size)
@@ -137,7 +161,7 @@ static int venc_encode_header(struct venc_inst *inst,
 	if (bs_buf == NULL)
 		inst->vsi->venc.venc_bs_va = 0;
 	else
-		inst->vsi->venc.venc_bs_va = (u64)(uintptr_t)bs_buf;
+		inst->vsi->venc.venc_bs_va = venc_bs_id(inst, bs_buf);
 
 	inst->vsi->venc.venc_fb_va = 0;
 
@@ -166,16 +190,16 @@ static int venc_encode_frame(struct venc_inst *inst,
 	if (bs_buf == NULL)
 		inst->vsi->venc.venc_bs_va = 0;
 	else
-		inst->vsi->venc.venc_bs_va = (u64)(uintptr_t)bs_buf;
+		inst->vsi->venc.venc_bs_va = venc_bs_id(inst, bs_buf);
 
 	if (frm_buf == NULL)
 		inst->vsi->venc.venc_fb_va = 0;
 	else {
-		inst->vsi->venc.venc_fb_va = (u64)(uintptr_t)frm_buf;
+		inst->vsi->venc.venc_fb_va = venc_frm_id(inst, frm_buf);
 		inst->vsi->venc.timestamp = frm_buf->timestamp;
-		inst->vsi->venc.roimap = frm_buf->roimap;
-
-		mtk_vcodec_debug(inst, "ROI: 0x%X", inst->vsi->venc.roimap);
+		if (frm_buf->roimap)
+			pr_info_once("%s: ROI map not supported by the daemon\n",
+				__func__);
 		mtk_vcodec_debug(inst, "QP: 0x%X", inst->vsi->venc.qpmap);
 	}
 	ret = vcu_enc_encode(&inst->vcu_inst, VENC_BS_MODE_FRAME, frm_buf,
@@ -210,11 +234,11 @@ static int venc_encode_frame_final(struct venc_inst *inst,
 	if (bs_buf == NULL)
 		inst->vsi->venc.venc_bs_va = 0;
 	else
-		inst->vsi->venc.venc_bs_va = (u64)(uintptr_t)bs_buf;
+		inst->vsi->venc.venc_bs_va = venc_bs_id(inst, bs_buf);
 	if (frm_buf == NULL)
 		inst->vsi->venc.venc_fb_va = 0;
 	else
-		inst->vsi->venc.venc_fb_va = (u64)(uintptr_t)frm_buf;
+		inst->vsi->venc.venc_fb_va = venc_frm_id(inst, frm_buf);
 
 	ret = vcu_enc_encode(&inst->vcu_inst, VENC_BS_MODE_FRAME_FINAL, frm_buf,
 						 bs_buf, bs_size);
@@ -232,7 +256,6 @@ static int venc_init(struct mtk_vcodec_ctx *ctx, unsigned long *handle)
 {
 	int ret = 0;
 	struct venc_inst *inst;
-	u32 fourcc = ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc;
 
 	inst = kzalloc(sizeof(*inst), GFP_KERNEL);
 	if (!inst) {
@@ -244,43 +267,7 @@ static int venc_init(struct mtk_vcodec_ctx *ctx, unsigned long *handle)
 	inst->vcu_inst.ctx = ctx;
 	inst->vcu_inst.dev = ctx->dev->vcu_plat_dev;
 
-	switch (fourcc) {
-	case V4L2_PIX_FMT_H264: {
-		if (ctx->oal_vcodec == 1)
-			inst->vcu_inst.id = IPI_VENC_HYBRID_H264;
-		else
-			inst->vcu_inst.id = IPI_VENC_H264;
-		break;
-	}
-
-	case V4L2_PIX_FMT_VP8: {
-		inst->vcu_inst.id = IPI_VENC_VP8;
-		break;
-	}
-
-	case V4L2_PIX_FMT_MPEG4: {
-		inst->vcu_inst.id = IPI_VENC_MPEG4;
-		break;
-	}
-
-	case V4L2_PIX_FMT_H263: {
-		inst->vcu_inst.id = IPI_VENC_H263;
-		break;
-	}
-	case V4L2_PIX_FMT_H265: {
-		inst->vcu_inst.id = IPI_VENC_H265;
-		break;
-	}
-	case V4L2_PIX_FMT_HEIF: {
-		inst->vcu_inst.id = IPI_VENC_HEIF;
-		break;
-	}
-
-	default: {
-		mtk_vcodec_err(inst, "%s fourcc not supported", __func__);
-		break;
-	}
-	}
+	inst->vcu_inst.id = IPI_VENC_COMMON;
 
 	inst->hw_base = mtk_vcodec_get_enc_reg_addr(inst->ctx, VENC_SYS);
 	inst->vcu_inst.handler = vcu_enc_ipi_handler;
@@ -293,7 +280,13 @@ static int venc_init(struct mtk_vcodec_ctx *ctx, unsigned long *handle)
 
 	mtk_vcodec_debug_leave(inst);
 
+	if (!ret && inst->vsi == NULL) {
+		vcu_enc_deinit(&inst->vcu_inst);
+		ret = -EINVAL;
+	}
+
 	if (ret) {
+		mtk_vcodec_vcu_unlink(ctx->dev, &inst->vcu_inst.list);
 		kfree(inst);
 		(*handle) = (unsigned long)NULL;
 	} else
@@ -367,7 +360,8 @@ static void venc_get_free_buffers(struct venc_inst *inst,
 			     struct ring_input_list *list,
 			     struct venc_done_result *pResult)
 {
-	if (list->count == 0) {
+	if (list->count == 0 || list->read_idx < 0 ||
+		list->read_idx >= VENC_MAX_FB_NUM) {
 		mtk_vcodec_debug(inst, "[FB] there is no free buffers");
 		pResult->bs_va = 0;
 		pResult->frm_va = 0;
@@ -378,8 +372,10 @@ static void venc_get_free_buffers(struct venc_inst *inst,
 
 	pResult->bs_size = list->bs_size[list->read_idx];
 	pResult->is_key_frm = list->is_key_frm[list->read_idx];
-	pResult->bs_va = list->venc_bs_va_list[list->read_idx];
-	pResult->frm_va = list->venc_fb_va_list[list->read_idx];
+	pResult->bs_va = (unsigned long)mtk_vcodec_id_to_buf(inst->ctx->bs_ids,
+		list->venc_bs_va_list[list->read_idx]);
+	pResult->frm_va = (unsigned long)mtk_vcodec_id_to_buf(inst->ctx->fb_ids,
+		list->venc_fb_va_list[list->read_idx]);
 
 	mtk_vcodec_debug(inst, "bsva %lx frva %lx bssize %d iskey %d",
 		pResult->bs_va,
@@ -447,12 +443,10 @@ static int venc_get_param(unsigned long handle,
 		venc_get_resolution_change(inst, &inst->vsi->config, out);
 		break;
 
-	case VENC_GET_PARAM_REFBUF_FRAME_NUM: {
-		if (inst->vsi == NULL || out == NULL)
-			return -EINVAL;
-		*(int *)out = inst->vsi->config.maxrefbufFrameNum;
+	case VENC_GET_PARAM_REFBUF_FRAME_NUM:
+		/* the daemon no longer reports this */
+		ret = -EINVAL;
 		break;
-	}
 
 	default:
 		mtk_vcodec_err(inst, "invalid get parameter type=%d", type);
@@ -468,6 +462,7 @@ static int venc_set_param(unsigned long handle,
 	struct venc_enc_param *enc_prm)
 {
 	int i;
+	u32 fourcc;
 	int ret = 0;
 	struct venc_inst *inst = (struct venc_inst *)handle;
 
@@ -517,20 +512,18 @@ static int venc_set_param(unsigned long handle,
 				enc_prm->color_desc,
 				sizeof(struct mtk_color_desc));
 		}
-		inst->vsi->config.maxrefpnum = enc_prm->maxrefpnum;
-
-		if (inst->vcu_inst.id == IPI_VENC_H264 ||
-			inst->vcu_inst.id == IPI_VENC_HYBRID_H264) {
+		fourcc = inst->ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc;
+		if (fourcc == V4L2_PIX_FMT_H264) {
 			inst->vsi->config.profile = enc_prm->profile;
 			inst->vsi->config.level = enc_prm->level;
-		} else if (inst->vcu_inst.id == IPI_VENC_H265 ||
-				inst->vcu_inst.id == IPI_VENC_HEIF) {
+		} else if (fourcc == V4L2_PIX_FMT_H265 ||
+				fourcc == V4L2_PIX_FMT_HEIF) {
 			inst->vsi->config.profile =
 				venc_h265_get_profile(inst, enc_prm->profile);
 			inst->vsi->config.level =
 				venc_h265_get_level(inst, enc_prm->level,
 					enc_prm->tier);
-		} else if (inst->vcu_inst.id == IPI_VENC_MPEG4) {
+		} else if (fourcc == V4L2_PIX_FMT_MPEG4) {
 			inst->vsi->config.profile =
 				venc_mpeg4_get_profile(inst, enc_prm->profile);
 			inst->vsi->config.level =

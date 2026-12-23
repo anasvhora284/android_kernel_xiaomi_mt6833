@@ -1088,12 +1088,8 @@ static int mtk_vdec_set_param(struct mtk_vcodec_ctx *ctx)
 		in[0] = ctx->dec_params.frame_size_width;
 		in[1] = ctx->dec_params.frame_size_height;
 		if (in[0] != 0 && in[1] != 0) {
-			if (vdec_if_set_param(ctx,
-				SET_PARAM_FRAME_SIZE, in) != 0) {
-				mtk_v4l2_err("[%d] Error!! Cannot set param",
-					ctx->id);
-				return -EINVAL;
-			}
+			/* unsupported by the daemon; do not drop the rest */
+			vdec_if_set_param(ctx, SET_PARAM_FRAME_SIZE, in);
 		}
 		ctx->dec_param_change &= (~MTK_DEC_PARAM_FRAME_SIZE);
 	}
@@ -1143,11 +1139,8 @@ static int mtk_vdec_set_param(struct mtk_vcodec_ctx *ctx)
 
 	if (ctx->dec_param_change & MTK_DEC_PARAM_NAL_SIZE_LENGTH) {
 		in[0] = (unsigned long)ctx->dec_params.wait_key_frame;
-		if (vdec_if_set_param(ctx, SET_PARAM_NAL_SIZE_LENGTH,
-					in) != 0) {
-			mtk_v4l2_err("[%d] Error!! Cannot set param", ctx->id);
-			return -EINVAL;
-		}
+		/* unsupported by the daemon; do not drop the rest */
+		vdec_if_set_param(ctx, SET_PARAM_NAL_SIZE_LENGTH, in);
 		ctx->dec_param_change &= (~MTK_DEC_PARAM_NAL_SIZE_LENGTH);
 	}
 
@@ -2026,6 +2019,7 @@ static int vb2ops_vdec_buf_prepare(struct vb2_buffer *vb)
 
 		} else
 			mtkbuf->frame_buffer.dma_general_buf = 0;
+		mtkbuf->frame_buffer.general_buf_fd = mtkbuf->general_user_fd;
 		mtk_v4l2_debug(4,
 			"dma_buf_get general_buf fd=%d, dma_buf=%p, DMA=%lx",
 			mtkbuf->general_user_fd,

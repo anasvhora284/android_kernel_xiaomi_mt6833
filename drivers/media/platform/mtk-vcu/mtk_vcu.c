@@ -502,6 +502,10 @@ static int vcu_ipi_get(struct mtk_vcu *vcu, unsigned long arg)
 		return -EINVAL;
 	}
 
+	/* a receiver for it would steal the decoder's messages */
+	if (share_buff_data.id == IPI_VDEC_RESOURCE)
+		return -EINVAL;
+
 	i = ipi_id_to_inst_id(share_buff_data.id);
 
 	/* mutex protection here is unnecessary, since different app service
@@ -1152,7 +1156,7 @@ unsigned int vcu_get_venc_hw_capa(struct platform_device *pdev)
 EXPORT_SYMBOL_GPL(vcu_get_venc_hw_capa);
 
 void *vcu_mapping_dm_addr(struct platform_device *pdev,
-			  uintptr_t dtcm_dmem_addr)
+			  u64 dtcm_dmem_addr, size_t size)
 {
 	struct mtk_vcu *vcu;
 	uintptr_t d_vma, d_va_start;
@@ -1170,9 +1174,11 @@ void *vcu_mapping_dm_addr(struct platform_device *pdev,
 	d_va_start = (uintptr_t)VCU_DMEM0_VIRT(vcu);
 	d_off = d_vma - VCU_DMEM0_VMA(vcu);
 
-	if (dtcm_dmem_addr == 0UL || d_off > VCU_DMEM0_LEN(vcu)) {
-		dev_info(&pdev->dev, "[VCU] %s: Invalid vma 0x%lx len %lx\n",
-			__func__, dtcm_dmem_addr, VCU_DMEM0_LEN(vcu));
+	/* d_off wraps to a huge value for addresses below the mapping */
+	if (dtcm_dmem_addr == 0 || size > VCU_DMEM0_LEN(vcu) ||
+		d_off > VCU_DMEM0_LEN(vcu) - size) {
+		dev_info(&pdev->dev, "[VCU] %s: Invalid vma 0x%llx size %zx len %lx\n",
+			__func__, dtcm_dmem_addr, size, VCU_DMEM0_LEN(vcu));
 		return NULL;
 	}
 

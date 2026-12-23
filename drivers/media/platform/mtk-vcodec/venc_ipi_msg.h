@@ -22,12 +22,12 @@
 #include "vcodec_ipi_msg.h"
 
 #define MTK_MAX_ENC_CODECS_SUPPORT       (64)
-#define AP_IPIMSG_VENC_BASE 0xC000
-#define VCU_IPIMSG_VENC_BASE 0xD000
-#define VCU_IPIMSG_VENC_SEND_BASE 0xE000
+#define AP_IPIMSG_VENC_BASE 0x1000
+#define VCU_IPIMSG_VENC_BASE 0x2000
+#define VCU_IPIMSG_VENC_SEND_BASE 0x3000
 
-#define VENC_MAX_FB_NUM              VIDEO_MAX_FRAME
-#define VENC_MAX_BS_NUM              VIDEO_MAX_FRAME
+#define VENC_MAX_FB_NUM              VCU_RING_SIZE
+#define VENC_MAX_BS_NUM              VCU_RING_SIZE
 
 
 /**
@@ -41,19 +41,24 @@ enum venc_ipi_msg_id {
 	AP_IPIMSG_ENC_SET_PARAM,
 	AP_IPIMSG_ENC_ENCODE,
 	AP_IPIMSG_ENC_DEINIT,
-	AP_IPIMSG_ENC_QUERY_CAP,
+	/* 0x100: messages without a daemon instance */
+	AP_IPIMSG_ENC_QUERY_CAP = AP_IPIMSG_VENC_BASE + 0x100,
 
 	VCU_IPIMSG_ENC_INIT_DONE = VCU_IPIMSG_VENC_BASE,
 	VCU_IPIMSG_ENC_SET_PARAM_DONE,
 	VCU_IPIMSG_ENC_ENCODE_DONE,
 	VCU_IPIMSG_ENC_DEINIT_DONE,
-	VCU_IPIMSG_ENC_QUERY_CAP_ACK,
-	VCU_IPIMSG_ENC_ENCODE_ACK,
+	VCU_IPIMSG_ENC_QUERY_CAP_ACK = VCU_IPIMSG_VENC_BASE + 0x100,
 
 	VCU_IPIMSG_ENC_POWER_ON = VCU_IPIMSG_VENC_SEND_BASE,
 	VCU_IPIMSG_ENC_POWER_OFF,
+	VCU_IPIMSG_ENC_PUT_BUFFER,
+	VCU_IPIMSG_ENC_MEM_ALLOC,
+	VCU_IPIMSG_ENC_MEM_FREE,
 	VCU_IPIMSG_ENC_WAIT_ISR,
-	VCU_IPIMSG_ENC_PUT_BUFFER
+	VCU_IPIMSG_ENC_CHECK_CODEC_ID,
+	VCU_IPIMSG_ENC_GET_BS_BUFFER,
+	VCU_IPIMSG_ENC_SMI_BUS_DUMP,
 };
 
 /* enum venc_get_param_type - The type of set parameter used in
@@ -115,137 +120,76 @@ enum venc_set_param_type {
 	VENC_SET_PARAM_ADJUST_MIN_QP,
 	VENC_SET_PARAM_ADJUST_I_P_QP_DELTA,
 	VENC_SET_PARAM_ADJUST_FRAME_LEVEL_QP,
-	VENC_SET_PARAM_MAX_REFP_NUM,
+	VENC_SET_PARAM_ENABLE_HIGHQUALITY,
+	VENC_SET_PARAM_ENABLE_DUMMY_NAL,
+
+	/* unknown to the daemon, never sent */
+	VENC_SET_PARAM_MAX_REFP_NUM = 0x100,
 	VENC_SET_PARAM_REFP_DISTANCE,
 	VENC_SET_PARAM_REFP_FRMNUM,
 	VENC_SET_PARAM_LOG,
-	VENC_SET_PARAM_ENABLE_DUMMY_NAL,
 };
 
-/**
- * struct venc_ap_ipi_msg_init - AP to VCU init cmd structure
- * @msg_id:     message id (AP_IPIMSG_XXX_ENC_INIT)
- * @reserved:   reserved for future use. vcu is running in 32bit. Without
- *              this reserved field, if kernel run in 64bit. this struct size
- *              will be different between kernel and vcu
- * @venc_inst:  AP encoder instance
- *              (struct venc_vp8_inst/venc_h264_inst *)
- */
+#define VENC_MSG_AP_SEND_PREFIX \
+	__u32 msg_id; \
+	__u32 ctx_id; \
+	__u64 vcu_inst_addr
+
+/* ap_inst_addr carries ctx->id, never a kernel pointer */
+#define VENC_MSG_PREFIX \
+	__u32 msg_id; \
+	__u32 ctx_id; \
+	__u64 ap_inst_addr; \
+	__s32 status; \
+	__u32 reserved
+
 struct venc_ap_ipi_msg_init {
-	__u32 msg_id;
-	__u32 reserved;
-	__u64 venc_inst;
+	VENC_MSG_PREFIX;
 };
+VCU_IPIMSG_SIZE_CHECK(venc_ap_ipi_msg_init, 24);
 
-/**
- * struct venc_ap_ipi_query_cap - for AP_IPIMSG_ENC_QUERY_CAP
- * @msg_id        : AP_IPIMSG_ENC_QUERY_CAP
- * @id      : query capability type
- * @vdec_inst     : AP query data address
- */
 struct venc_ap_ipi_query_cap {
-	__u32 msg_id;
+	VENC_MSG_PREFIX;
+	__u64 ap_data_addr;	/* unused: the driver keeps the pointer */
 	__u32 id;
-#ifndef CONFIG_64BIT
-	union {
-		__u64 ap_inst_addr_64;
-		__u32 ap_inst_addr;
-	};
-	union {
-		__u64 ap_data_addr_64;
-		__u32 ap_data_addr;
-	};
-#else
-	__u64 ap_inst_addr;
-	__u64 ap_data_addr;
-#endif
 };
+VCU_IPIMSG_SIZE_CHECK(venc_ap_ipi_query_cap, 40);
 
-/**
- * struct venc_vcu_ipi_query_cap_ack - for VCU_IPIMSG_ENC_QUERY_CAP_ACK
- * @msg_id      : VCU_IPIMSG_ENC_QUERY_CAP_ACK
- * @status      : VCU exeuction result
- * @ap_data_addr   : AP query data address
- * @vcu_data_addr  : VCU query data address
- */
 struct venc_vcu_ipi_query_cap_ack {
-	__u32 msg_id;
-	__s32 status;
-#ifndef CONFIG_64BIT
-	union {
-		__u64 ap_inst_addr_64;
-		__u32 ap_inst_addr;
-	};
-	__u32 id;
-	union {
-		__u64 ap_data_addr_64;
-		__u32 ap_data_addr;
-	};
-#else
-	__u64 ap_inst_addr;
-	__u32 id;
+	VENC_MSG_PREFIX;
 	__u64 ap_data_addr;
-#endif
-	__u32 vcu_data_addr;
+	__u64 vcu_data_addr;
+	__u32 id;
 };
+VCU_IPIMSG_SIZE_CHECK(venc_vcu_ipi_query_cap_ack, 48);
 
-/**
- * struct venc_ap_ipi_msg_set_param - AP to VCU set_param cmd structure
- * @msg_id:     message id (AP_IPIMSG_XXX_ENC_SET_PARAM)
- * @vcu_inst_addr:      VCU encoder instance addr
- *                      (struct venc_vp8_vsi/venc_h264_vsi *)
- * @param_id:   parameter id (venc_set_param_type)
- * @data_item:  number of items in the data array
- * @data[8]:    data array to store the set parameters
- */
 struct venc_ap_ipi_msg_set_param {
-	__u32 msg_id;
-	__u32 vcu_inst_addr;
+	VENC_MSG_AP_SEND_PREFIX;
 	__u32 param_id;
 	__u32 data_item;
 	__u32 data[8];
+	__u32 reserved;
 };
+VCU_IPIMSG_SIZE_CHECK(venc_ap_ipi_msg_set_param, 64);
 
-/**
- * struct venc_ap_ipi_msg_enc - AP to VCU enc cmd structure
- * @msg_id:     message id (AP_IPIMSG_XXX_ENC_ENCODE)
- * @vcu_inst_addr:      VCU encoder instance addr
- *                      (struct venc_vp8_vsi/venc_h264_vsi *)
- * @bs_mode:    bitstream mode for h264
- *              (H264_BS_MODE_SPS/H264_BS_MODE_PPS/H264_BS_MODE_FRAME)
- * @input_addr: pointer to input image buffer plane
- * @input_size: image buffer size
- * @bs_addr:    pointer to output bit stream buffer
- * @bs_size:    bit stream buffer size
- * @fb_num_planes:      image buffer plane number
- */
 struct venc_ap_ipi_msg_enc {
-	__u32 msg_id;
-	__u32 vcu_inst_addr;
-	__u32 input_addr[3];
+	VENC_MSG_AP_SEND_PREFIX;
 	__u32 input_size[3];
-	__u32 bs_addr;
 	__u32 bs_size;
 	__u32 data_offset[3];
-	__s16 input_fd[3];
-	__s16 bs_fd;
 	__u8 fb_num_planes;
 	__u8 bs_mode;
-	__u32 meta_size;
-	__s16 meta_fd;
-	__u32 qpmap;
+	__u32 sec_mem_handle;
+	__u16 reserved1;
+	__u32 reserved2;
 };
+VCU_IPIMSG_SIZE_CHECK(venc_ap_ipi_msg_enc, 64);
 
-/**
- * struct venc_ap_ipi_msg_deinit - AP to VCU deinit cmd structure
- * @msg_id:     message id (AP_IPIMSG_XXX_ENC_DEINIT)
- * @vcu_inst_addr:      VCU encoder instance addr
- *                      (struct venc_vp8_vsi/venc_h264_vsi *)
- */
 struct venc_ap_ipi_msg_deinit {
-	__u32 msg_id;
-	__u32 vcu_inst_addr;
+	VENC_MSG_AP_SEND_PREFIX;
+	__u32 reserved;
 };
+VCU_IPIMSG_SIZE_CHECK(venc_ap_ipi_msg_deinit, 24);
 
 /**
  * enum venc_ipi_msg_status - VCU ack AP cmd status
@@ -255,54 +199,21 @@ enum venc_ipi_msg_status {
 	VENC_IPI_MSG_STATUS_FAIL,
 };
 
-/**
- * struct venc_vcu_ipi_msg_common - VCU ack AP cmd common structure
- * @msg_id:     message id (VCU_IPIMSG_XXX_DONE)
- * @status:     cmd status (venc_ipi_msg_status)
- * @venc_inst:  AP encoder instance (struct venc_vp8_inst/venc_h264_inst *)
- */
+/* acks and daemon requests */
 struct venc_vcu_ipi_msg_common {
-	__u32 msg_id;
-	__s32 status;
-	__u64 venc_inst;
+	VENC_MSG_PREFIX;
+	__s32 codec_id;		/* CHECK_CODEC_ID only */
 };
+VCU_IPIMSG_SIZE_CHECK(venc_vcu_ipi_msg_common, 32);
+_Static_assert(offsetof(struct venc_vcu_ipi_msg_common, ap_inst_addr) == 8 &&
+	offsetof(struct venc_vcu_ipi_msg_common, status) == 16,
+	"venc ack layout");
 
-/**
- * struct venc_vcu_ipi_msg_init - VCU ack AP init cmd structure
- * @msg_id:     message id (VCU_IPIMSG_XXX_ENC_SET_PARAM_DONE)
- * @status:     cmd status (venc_ipi_msg_status)
- * @venc_inst:  AP encoder instance (struct venc_vp8_inst/venc_h264_inst *)
- * @vcu_inst_addr:      VCU encoder instance addr
- *                      (struct venc_vp8_vsi/venc_h264_vsi *)
- * @reserved:   reserved for future use. vcu is running in 32bit. Without
- *              this reserved field, if kernel run in 64bit. this struct size
- *              will be different between kernel and vcu
- */
 struct venc_vcu_ipi_msg_init {
-	__u32 msg_id;
-	__s32 status;
-	__u64 venc_inst;
-	__u32 vcu_inst_addr;
-	__u32 reserved;
+	VENC_MSG_PREFIX;
+	__u64 vcu_inst_addr;
 };
-
-/**
- * struct venc_vcu_ipi_msg_set_param - VCU ack AP set_param cmd structure
- * @msg_id:     message id (VCU_IPIMSG_XXX_ENC_SET_PARAM_DONE)
- * @status:     cmd status (venc_ipi_msg_status)
- * @venc_inst:  AP encoder instance (struct venc_vp8_inst/venc_h264_inst *)
- * @param_id:   parameter id (venc_set_param_type)
- * @data_item:  number of items in the data array
- * @data[6]:    data array to store the return result
- */
-struct venc_vcu_ipi_msg_set_param {
-	__u32 msg_id;
-	__s32 status;
-	__u64 venc_inst;
-	__u32 param_id;
-	__u32 data_item;
-	__u32 data[6];
-};
+VCU_IPIMSG_SIZE_CHECK(venc_vcu_ipi_msg_init, 32);
 
 /**
  * enum venc_ipi_msg_enc_state - Type of encode state
@@ -318,55 +229,12 @@ enum venc_ipi_msg_enc_state {
 	VEN_IPI_MSG_ENC_STATE_ERROR,
 };
 
-/**
- * struct venc_vcu_ipi_msg_enc - VCU ack AP enc cmd structure
- * @msg_id:     message id (VCU_IPIMSG_XXX_ENC_ENCODE_DONE)
- * @status:     cmd status (venc_ipi_msg_status)
- * @venc_inst:  AP encoder instance (struct venc_vp8_inst/venc_h264_inst *)
- * @state:      encode state (venc_ipi_msg_enc_state)
- * @is_key_frm: whether the encoded frame is key frame
- * @bs_size:    encoded bitstream size
- * @reserved:   reserved for future use. vcu is running in 32bit. Without
- *              this reserved field, if kernel run in 64bit. this struct size
- *              will be different between kernel and vcu
- */
-struct venc_vcu_ipi_msg_enc {
-	__u32 msg_id;
-	__s32 status;
-	__u64 venc_inst;
-	__u32 state;
-	__u32 is_key_frm;
-	__u32 bs_size;
-	__u32 reserved;
-};
-
-/**
- * struct venc_vcu_ipi_msg_deinit - VCU ack AP deinit cmd structure
- * @msg_id:   message id (VCU_IPIMSG_XXX_ENC_DEINIT_DONE)
- * @status:   cmd status (venc_ipi_msg_status)
- * @venc_inst:  AP encoder instance (struct venc_vp8_inst/venc_h264_inst *)
- */
-struct venc_vcu_ipi_msg_deinit {
-	__u32 msg_id;
-	__s32 status;
-	__u64 venc_inst;
-};
-
-/**
- * struct venc_vcu_ipi_msg_waitisr - VCU ack AP wait isr cmd structure
- * @msg_id:   message id (VCU_IPIMSG_XXX_ENC_DEINIT_DONE)
- * @status:   cmd status (venc_ipi_msg_status)
- * @venc_inst:  AP encoder instance (struct venc_vp8_inst/venc_h264_inst *)
- * @irq_status: encoder irq status
- * @timeout: 1 indicate encode timeout, 0 indicate no error
- */
 struct venc_vcu_ipi_msg_waitisr {
-	__u32 msg_id;
-	__s32 status;
-	__u64 venc_inst;
+	VENC_MSG_PREFIX;
 	__u32 irq_status;
 	__u32 timeout;
 };
+VCU_IPIMSG_SIZE_CHECK(venc_vcu_ipi_msg_waitisr, 32);
 
 /*
  * struct venc_vcu_config - Structure for encoder configuration
@@ -401,6 +269,7 @@ struct venc_vcu_config {
 	__u32 profile;
 	__u32 level;
 	__u32 wfd;
+	__u32 lowlatencywfd;
 	__u32 operationrate;
 	__u32 scenario;
 	__u32 prependheader;
@@ -408,7 +277,6 @@ struct venc_vcu_config {
 	__u32 roi_rc_qp;
 	__u32 roion;
 	__u32 heif_grid_size;
-	struct mtk_color_desc color_desc;
 	__u32 resolutionChange;
 	__u32 max_w;
 	__u32 max_h;
@@ -418,16 +286,49 @@ struct venc_vcu_config {
 	__u32 p_qp;
 	__u32 b_qp;
 	__u32 svp_mode;
+	__u32 svp_is_hal_secure_handle;
 	__u32 tsvc;
 	__u32 max_qp;
 	__u32 min_qp;
 	__u32 i_p_qp_delta;
 	__u32 qp_control_mode;
 	__u32 frame_level_qp;
-	__u32 maxrefpnum;
-	__u32 maxrefbufFrameNum;
+	__u32 highquality;
 	__u32 dummynal;
+	__u32 slbc_addr;
+	__u32 wpp_mode;
+	__u32 low_latency_mode;
+	__u32 slice_count;
+	__u32 hier_ref_layer;
+	__u32 hier_ref_type;
+	__u32 temporal_layer_pcount;
+	__u32 temporal_layer_bcount;
+	__u32 max_ltr_num;
+	__u32 slice_header_spacing;
+	__u32 sysram_enable;
+	__u32 ctx_id;
+	__s32 priority;
+	__u32 codec_fmt;
+	__s32 target_freq;
+	__u32 target_bw_factor;
+	__u8 cpu_hint;
+	__u32 mlvec_mode;
+	/* layout of struct mtk_color_desc plus one reserved word */
+	struct mtk_color_desc color_desc;
+	__u32 color_desc_reserved;
+	__u32 multi_ref[8];		/* struct mtk_venc_multi_ref */
+	__u32 vui_info[4];		/* struct mtk_venc_vui_info */
+	__s32 qpvbr[6];
+	__s32 cb_qp_offset;
+	__s32 cr_qp_offset;
+	__s32 mbrc_tk_spd;
+	__s32 ltr_q[3];			/* ifrm, pfrm, bfrm */
+	__s32 visual_quality[2];
+	__s32 init_qp[4];
+	__s32 frame_qp_range[3];
+	__u32 nal_length[2];
 };
+VCU_IPIMSG_SIZE_CHECK(venc_vcu_config, 436);
 
 /**
  * enum venc_bs_mode - for bs_mode argument in venc_bs_mode
@@ -462,9 +363,12 @@ struct venc_info {
 	__u32 fb_num_planes;
 	__u32 index;
 	__u64 timestamp;
-	__u32 roimap;
+	__u64 input_addr[3];
+	__u64 bs_addr;
 	__u32 qpmap;
+	__u32 reserved;
 };
+VCU_IPIMSG_SIZE_CHECK(venc_info, 216);
 
 /**
  * struct ring_input_list - ring input buffer list
@@ -483,7 +387,10 @@ struct ring_input_list {
 	__s32 write_idx;
 	__s32 count;
 	__s32 reserved;
+	__s32 is_last_slice[VENC_MAX_FB_NUM];
+	__u32 flags[VENC_MAX_FB_NUM];
 };
+VCU_IPIMSG_SIZE_CHECK(ring_input_list, 2064);
 
 /*
  * struct venc_vsi - Structure for VCU driver control and info share
@@ -507,7 +414,17 @@ struct venc_vsi {
 	__u32 sync_mode;
 	__u32 meta_size;
 	__u64 meta_addr;
-	__s16 meta_fd;
+	__u32 meta_offset;
+	__u32 qpmap_size;
+	__u64 qpmap_addr;
+	__u64 dynamicparams_addr;
+	__u32 dynamicparams_size;
+	__u32 dynamicparams_offset;
+	__u64 general_buf_dma;
+	__s32 general_buf_fd;
+	__u32 general_buf_size;
+	__u32 reserved;
 };
+VCU_IPIMSG_SIZE_CHECK(venc_vsi, 2824);
 
 #endif /* _VENC_IPI_MSG_H_ */
