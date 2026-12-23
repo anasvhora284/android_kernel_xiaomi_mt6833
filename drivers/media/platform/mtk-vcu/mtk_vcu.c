@@ -113,13 +113,14 @@
 #define MAP_SHMEM_COMMIT_RANGE  VCU_SHMEM_SIZE
 #define MAP_SHMEM_COMMIT_END    (MAP_SHMEM_COMMIT_BASE + MAP_SHMEM_COMMIT_RANGE)
 
-#define MAP_SHMEM_MM_BASE       0x200000000UL
-#define MAP_SHMEM_MM_CACHEABLE_BASE     0x400000000UL
 #define MAP_SHMEM_PA_BASE       0x800000000UL
-#define MAP_SHMEM_MM_RANGE      0x1FFFFFFFFUL
-#define MAP_SHMEM_MM_END        (MAP_SHMEM_MM_BASE + MAP_SHMEM_MM_RANGE)
-#define MAP_SHMEM_MM_CACHEABLE_END (MAP_SHMEM_MM_CACHEABLE_BASE \
-+ MAP_SHMEM_MM_RANGE)
+/* highest iova (exclusive) that may be mapped by VCU_SET_MMAP_TYPE */
+#define MAP_SHMEM_MM_RANGE      0x200000000UL
+
+/* map_obj.map_type */
+#define MAP_TYPE_NONE                   0
+#define MAP_TYPE_SHMEM_MM               1
+#define MAP_TYPE_SHMEM_MM_CACHEABLE     2
 
 struct mtk_vcu *vcu_ptr;
 static char *vcodec_param_string = "";
@@ -1605,7 +1606,6 @@ static int mtk_vcu_mmap(struct file *file, struct vm_area_struct *vma)
 {
 	unsigned long length = vma->vm_end - vma->vm_start;
 	unsigned long pa_start = vma->vm_pgoff << PAGE_SHIFT;
-	unsigned long pa_start_base = pa_start;
 	unsigned long pa_end = pa_start + length;
 #ifdef CONFIG_MTK_IOMMU_V2
 	unsigned long start = vma->vm_start;
@@ -1641,34 +1641,17 @@ static int mtk_vcu_mmap(struct file *file, struct vm_area_struct *vma)
 		return -EINVAL;
 	}
 
-	/*only vcud need this case*/
-	if (pa_start < MAP_PA_BASE_1GB) {
-		if (vcu_check_reg_base(vcu_dev, pa_start, length) == 0) {
-			vma->vm_pgoff = pa_start >> PAGE_SHIFT;
-			goto reg_valid_map;
+	/*
+	 * After VCU_SET_MMAP_TYPE selects an MM type, the mmap offset is the
+	 * raw iova, so this has to be checked before the fixed offsets below.
+	 */
+	if (vcu_queue->map_buf_type != MAP_TYPE_NONE) {
+		if (pa_start >= MAP_SHMEM_MM_RANGE ||
+			length > MAP_SHMEM_MM_RANGE - pa_start) {
+			dev_info(vcu_dev->dev, "[VCU] bad iova 0x%lx len 0x%lx\n",
+				pa_start, length);
+			return -EINVAL;
 		}
-	}
-
-	if (pa_start >= MAP_SHMEM_ALLOC_BASE && pa_end <= MAP_SHMEM_ALLOC_END) {
-		vma->vm_pgoff =
-			(unsigned long)(VCU_DMEM0_PHY(vcu_dev) >> PAGE_SHIFT);
-		goto valid_map;
-	}
-
-	if (pa_start >= MAP_SHMEM_COMMIT_BASE &&
-		pa_end <= MAP_SHMEM_COMMIT_END) {
-		VCU_DMEM0_VMA(vcu_dev) = vma->vm_start;
-		vma->vm_pgoff =
-			(unsigned long)(VCU_DMEM0_PHY(vcu_dev) >> PAGE_SHIFT);
-		goto valid_map;
-	}
-
-	if (pa_start_base >= MAP_SHMEM_MM_BASE &&
-		pa_start_base < MAP_SHMEM_PA_BASE) {
-		if (pa_start_base >= MAP_SHMEM_MM_CACHEABLE_BASE)
-			pa_start -= MAP_SHMEM_MM_CACHEABLE_BASE;
-		else
-			pa_start -= MAP_SHMEM_MM_BASE;
 
 		mem_buff_data.iova = (vcu_ptr->iommu_padding) ?
 		(pa_start | 0x100000000UL) : pa_start;
@@ -1701,12 +1684,12 @@ static int mtk_vcu_mmap(struct file *file, struct vm_area_struct *vma)
 				return -EINVAL;
 			}
 			vma->vm_pgoff >>= PAGE_SHIFT;
-			if (pa_start_base < MAP_SHMEM_MM_CACHEABLE_BASE) {
+			if (vcu_queue->map_buf_type == MAP_TYPE_SHMEM_MM) {
 				vma->vm_page_prot =
 					pgprot_writecombine(vma->vm_page_prot);
 			}
 			if (remap_pfn_range(vma, start, vma->vm_pgoff,
-				PAGE_SIZE, vma->vm_page_prot) == true)
+				PAGE_SIZE, vma->vm_page_prot) != 0)
 				return -EAGAIN;
 
 			start += PAGE_SIZE;
@@ -1717,8 +1700,33 @@ static int mtk_vcu_mmap(struct file *file, struct vm_area_struct *vma)
 				length = 0;
 		}
 		return 0;
+#else
+		return -EINVAL;
 #endif
 	}
+
+	/*only vcud need this case*/
+	if (pa_start < MAP_PA_BASE_1GB) {
+		if (vcu_check_reg_base(vcu_dev, pa_start, length) == 0) {
+			vma->vm_pgoff = pa_start >> PAGE_SHIFT;
+			goto reg_valid_map;
+		}
+	}
+
+	if (pa_start >= MAP_SHMEM_ALLOC_BASE && pa_end <= MAP_SHMEM_ALLOC_END) {
+		vma->vm_pgoff =
+			(unsigned long)(VCU_DMEM0_PHY(vcu_dev) >> PAGE_SHIFT);
+		goto valid_map;
+	}
+
+	if (pa_start >= MAP_SHMEM_COMMIT_BASE &&
+		pa_end <= MAP_SHMEM_COMMIT_END) {
+		VCU_DMEM0_VMA(vcu_dev) = vma->vm_start;
+		vma->vm_pgoff =
+			(unsigned long)(VCU_DMEM0_PHY(vcu_dev) >> PAGE_SHIFT);
+		goto valid_map;
+	}
+
 	dev_info(vcu_dev->dev, "[VCU] Invalid argument\n");
 
 	return -EINVAL;
@@ -1778,6 +1786,18 @@ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
 	case VCU_GET_LOG_OBJECT:
 		ret = vcu_log_get(vcu_dev, arg);
 		break;
+	case VCU_SET_MMAP_TYPE: {
+		struct map_obj map_data;
+
+		if (copy_from_user(&map_data, (void __user *)arg,
+				sizeof(map_data)))
+			return -EFAULT;
+		if (map_data.map_type > MAP_TYPE_SHMEM_MM_CACHEABLE)
+			return -EINVAL;
+		vcu_queue->map_buf_type = map_data.map_type;
+		ret = 0;
+		break;
+	}
 	case VCU_SET_LOG_OBJECT:
 		/*
 		 * The daemon reports its log settings here. Nothing in this
