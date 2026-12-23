@@ -1778,6 +1778,13 @@ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
 	case VCU_GET_LOG_OBJECT:
 		ret = vcu_log_get(vcu_dev, arg);
 		break;
+	case VCU_SET_LOG_OBJECT:
+		/*
+		 * The daemon reports its log settings here. Nothing in this
+		 * kernel reads them back, so accept and drop them.
+		 */
+		ret = 0;
+		break;
 	case VCU_MVA_ALLOCATION:
 	case VCU_PA_ALLOCATION:
 		user_data_addr = (unsigned char *)arg;
