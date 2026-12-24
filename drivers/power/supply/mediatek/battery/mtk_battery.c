@@ -544,6 +544,8 @@ static int battery_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CAPACITY:
 		if (gm.fixed_uisoc != 0xffff)
 			val->intval = gm.fixed_uisoc;
+		else if (data->BAT_CAPACITY < 0)
+			val->intval = 50; /* no gauge daemon: -1 crashes SystemUI */
 		else
 			val->intval = data->BAT_CAPACITY;
 
