@@ -1185,6 +1185,31 @@ static int override_release(char __user *release, size_t len)
 	return ret;
 }
 
+/*
+ * Newer Android releases refuse to load or attach their BPF programs on a 4.x
+ * kernel. This tree has the 5.10 BPF backports, so tell the BPF loaders and
+ * netd (and nobody else) that this is a 5.10 kernel. They must all see the same
+ * version: netd attaches what the loaders pinned.
+ */
+#define BPF_UTS_RELEASE "5.10.239"
+
+static bool wants_bpf_release(void)
+{
+	/* comm is cut at TASK_COMM_LEN - 1 characters */
+	static const char * const names[] = {
+		"bpfloader", "netbpfload", "uprobestatsbpfl", "netd",
+	};
+	char comm[TASK_COMM_LEN];
+	int i;
+
+	/* threads have their own names, the process name is the leader's */
+	get_task_comm(comm, current->group_leader);
+	for (i = 0; i < ARRAY_SIZE(names); i++)
+		if (!strcmp(comm, names[i]))
+			return true;
+	return false;
+}
+
 SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
 {
 	struct new_utsname tmp;
@@ -1192,6 +1217,8 @@ SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
 	down_read(&uts_sem);
 	memcpy(&tmp, utsname(), sizeof(tmp));
 	up_read(&uts_sem);
+	if (wants_bpf_release())
+		strlcpy(tmp.release, BPF_UTS_RELEASE, sizeof(tmp.release));
 	if (copy_to_user(name, &tmp, sizeof(tmp)))
 		return -EFAULT;
 
