@@ -8,6 +8,7 @@
  *  Rewritten to use page cache, (C) 1998 Stephen Tweedie
  */
 #include <linux/mm.h>
+#include <linux/mm_inline.h>
 #include <linux/gfp.h>
 #include <linux/kernel_stat.h>
 #include <linux/swap.h>
@@ -111,7 +112,33 @@ void show_swap_cache_info(void)
  * __add_to_swap_cache resembles add_to_page_cache_locked on swapper_space,
  * but sets SwapCache flag and private instead of mapping and index.
  */
-int __add_to_swap_cache(struct page *page, swp_entry_t entry)
+static int swap_cache_tree_insert(struct address_space *address_space,
+				  pgoff_t idx, struct page *page, void **shadowp)
+{
+	struct radix_tree_node *node;
+	void __rcu **slot;
+	void *old;
+	int error;
+
+	error = __radix_tree_create(&address_space->page_tree, idx, 0,
+				    &node, &slot);
+	if (error)
+		return error;
+	old = radix_tree_deref_slot_protected(slot, &address_space->tree_lock);
+	if (old) {
+		/* only the shadow of an evicted page may be in the way */
+		if (!radix_tree_exceptional_entry(old))
+			return -EEXIST;
+		if (shadowp)
+			*shadowp = old;
+	}
+	__radix_tree_replace(&address_space->page_tree, node, slot, page, NULL,
+			     NULL);
+	return 0;
+}
+
+static int __add_to_swap_cache(struct page *page, swp_entry_t entry,
+			       void **shadowp)
 {
 	int error, i, nr = hpage_nr_pages(page);
 	struct address_space *address_space;
@@ -128,8 +155,8 @@ int __add_to_swap_cache(struct page *page, swp_entry_t entry)
 	spin_lock_irq(&address_space->tree_lock);
 	for (i = 0; i < nr; i++) {
 		set_page_private(page + i, entry.val + i);
-		error = radix_tree_insert(&address_space->page_tree,
-					  idx + i, page + i);
+		error = swap_cache_tree_insert(address_space, idx + i,
+					       page + i, shadowp);
 		if (unlikely(error))
 			break;
 	}
@@ -158,13 +185,14 @@ int __add_to_swap_cache(struct page *page, swp_entry_t entry)
 }
 
 
-int add_to_swap_cache(struct page *page, swp_entry_t entry, gfp_t gfp_mask)
+int add_to_swap_cache(struct page *page, swp_entry_t entry, gfp_t gfp_mask,
+		      void **shadowp)
 {
 	int error;
 
 	error = radix_tree_maybe_preload_order(gfp_mask, compound_order(page));
 	if (!error) {
-		error = __add_to_swap_cache(page, entry);
+		error = __add_to_swap_cache(page, entry, shadowp);
 		radix_tree_preload_end();
 	}
 	return error;
@@ -174,22 +202,34 @@ int add_to_swap_cache(struct page *page, swp_entry_t entry, gfp_t gfp_mask)
  * This must be called only on pages that have
  * been verified to be in the swap cache.
  */
-void __delete_from_swap_cache(struct page *page)
+void __delete_from_swap_cache(struct page *page, swp_entry_t entry,
+			      void *shadow)
 {
 	struct address_space *address_space;
 	int i, nr = hpage_nr_pages(page);
-	swp_entry_t entry;
 	pgoff_t idx;
 
 	VM_BUG_ON_PAGE(!PageLocked(page), page);
 	VM_BUG_ON_PAGE(!PageSwapCache(page), page);
 	VM_BUG_ON_PAGE(PageWriteback(page), page);
+	VM_BUG_ON(shadow && !radix_tree_exceptional_entry(shadow));
 
-	entry.val = page_private(page);
 	address_space = swap_address_space(entry);
 	idx = swp_offset(entry);
 	for (i = 0; i < nr; i++) {
-		radix_tree_delete(&address_space->page_tree, idx + i);
+		if (shadow) {
+			struct radix_tree_node *node;
+			void __rcu **slot;
+			void *old;
+
+			old = __radix_tree_lookup(&address_space->page_tree,
+						  idx + i, &node, &slot);
+			VM_BUG_ON_PAGE(old != page + i, page);
+			__radix_tree_replace(&address_space->page_tree, node,
+					     slot, shadow, NULL, NULL);
+		} else {
+			radix_tree_delete(&address_space->page_tree, idx + i);
+		}
 		set_page_private(page + i, 0);
 	}
 	ClearPageSwapCache(page);
@@ -232,7 +272,7 @@ int add_to_swap(struct page *page)
 	 * Add it to the swap cache.
 	 */
 	err = add_to_swap_cache(page, entry,
-			__GFP_HIGH|__GFP_NOMEMALLOC|__GFP_NOWARN);
+			__GFP_HIGH|__GFP_NOMEMALLOC|__GFP_NOWARN, NULL);
 	/* -ENOMEM radix-tree allocation failure */
 	if (err)
 		/*
@@ -274,11 +314,36 @@ void delete_from_swap_cache(struct page *page)
 
 	address_space = swap_address_space(entry);
 	spin_lock_irq(&address_space->tree_lock);
-	__delete_from_swap_cache(page);
+	__delete_from_swap_cache(page, entry, NULL);
 	spin_unlock_irq(&address_space->tree_lock);
 
 	put_swap_page(page, entry);
 	page_ref_sub(page, hpage_nr_pages(page));
+}
+
+/* Drop the shadows of swap slots begin..end when the slots are freed. */
+void clear_shadow_from_swap_cache(int type, unsigned long begin,
+				  unsigned long end)
+{
+	unsigned long curr = begin;
+
+	while (curr <= end) {
+		struct address_space *address_space =
+			swap_address_space(swp_entry(type, curr));
+		unsigned long last = min(end, curr | SWAP_ADDRESS_SPACE_MASK);
+		unsigned long flags;
+
+		spin_lock_irqsave(&address_space->tree_lock, flags);
+		for (; curr <= last; curr++) {
+			void *old = radix_tree_lookup(&address_space->page_tree,
+						      curr);
+
+			if (radix_tree_exceptional_entry(old))
+				radix_tree_delete(&address_space->page_tree,
+						  curr);
+		}
+		spin_unlock_irqrestore(&address_space->tree_lock, flags);
+	}
 }
 
 /* 
@@ -369,6 +434,8 @@ struct page *__read_swap_cache_async(swp_entry_t entry, gfp_t gfp_mask,
 	struct page *found_page, *new_page = NULL;
 	struct address_space *swapper_space = swap_address_space(entry);
 	int err;
+	void *shadow = NULL;
+
 	*new_page_allocated = false;
 
 	do {
@@ -430,13 +497,16 @@ struct page *__read_swap_cache_async(swp_entry_t entry, gfp_t gfp_mask,
 		/* May fail (-ENOMEM) if radix-tree node allocation failed. */
 		__SetPageLocked(new_page);
 		__SetPageSwapBacked(new_page);
-		err = __add_to_swap_cache(new_page, entry);
+		err = __add_to_swap_cache(new_page, entry, &shadow);
 		if (likely(!err)) {
 			radix_tree_preload_end();
 			/*
 			 * Initiate read into locked page and return.
 			 */
-			SetPageWorkingset(new_page);
+			if (!lru_gen_enabled())
+				SetPageWorkingset(new_page);
+			else if (shadow)
+				lru_gen_refault(new_page, shadow);
 			lru_cache_add_anon(new_page);
 			*new_page_allocated = true;
 			return new_page;

@@ -34,7 +34,11 @@ struct zstd_ctx {
 
 static ZSTD_parameters zstd_params(void)
 {
-	return ZSTD_getParams(ZSTD_DEF_LEVEL, 0, 0);
+	/*
+	 * Users (zram) compress one page at a time. Sizing the tables for a
+	 * page instead of an unknown length saves over 1 MB per CPU.
+	 */
+	return ZSTD_getParams(ZSTD_DEF_LEVEL, PAGE_SIZE, 0);
 }
 
 static int zstd_comp_init(struct zstd_ctx *ctx)

@@ -1481,6 +1481,13 @@ size_t zs_huge_class_size(struct zs_pool *pool)
 }
 EXPORT_SYMBOL_GPL(zs_huge_class_size);
 
+/* Index of the (merged) class that would store an object of @size bytes. */
+unsigned int zs_lookup_class_index(struct zs_pool *pool, unsigned int size)
+{
+	return pool->size_class[get_size_class_index(size + ZS_HANDLE_SIZE)]->index;
+}
+EXPORT_SYMBOL_GPL(zs_lookup_class_index);
+
 static unsigned long obj_malloc(struct size_class *class,
 				struct zspage *zspage, unsigned long handle)
 {
