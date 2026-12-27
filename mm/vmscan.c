@@ -3882,7 +3882,7 @@ done:
 		VM_BUG_ON(max_seq != READ_ONCE(lrugen->max_seq));
 		success = inc_max_seq(lruvec, max_seq, can_swap, full_scan);
 		if (success)
-			wakeup_flusher_threads(WB_REASON_VMSCAN);
+			wakeup_flusher_threads(0, WB_REASON_VMSCAN);
 	}
 
 	return success;
@@ -3952,7 +3952,6 @@ static void age_lruvec(struct lruvec *lruvec, struct scan_control *sc,
 	long nr_to_scan;
 	int swappiness = get_swappiness(lruvec, sc);
 	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
-	enum mem_cgroup_protection prot = mem_cgroup_protected(NULL, memcg);
 	DEFINE_MAX_SEQ(lruvec);
 	DEFINE_MIN_SEQ(lruvec);
 
@@ -3964,9 +3963,6 @@ static void age_lruvec(struct lruvec *lruvec, struct scan_control *sc,
 			return;
 	}
 
-	if (prot == MEMCG_PROT_MIN)
-		return;
-
 	nr_to_scan = get_nr_evictable(lruvec, max_seq, min_seq, swappiness, &need_aging);
 	if (!nr_to_scan)
 		return;
@@ -3976,7 +3972,7 @@ static void age_lruvec(struct lruvec *lruvec, struct scan_control *sc,
 	if (!mem_cgroup_online(memcg))
 		nr_to_scan++;
 
-	if (nr_to_scan && need_aging && (prot != MEMCG_PROT_LOW || sc->memcg_low_reclaim))
+	if (nr_to_scan && need_aging && (sc->memcg_low_reclaim || !mem_cgroup_low(NULL, memcg)))
 		try_to_inc_max_seq(lruvec, max_seq, sc, swappiness, false);
 }
 
@@ -4522,21 +4518,25 @@ static int evict_pages(struct lruvec *lruvec, struct scan_control *sc,
 	 * behind passive writeback.
 	 */
 	if (stat.nr_unqueued_dirty == nr_taken)
-		wakeup_flusher_threads(WB_REASON_VMSCAN);
+		wakeup_flusher_threads(0, WB_REASON_VMSCAN);
 
-	sc->nr.dirty += stat.nr_dirty;
-	sc->nr.congested += stat.nr_congested;
-	sc->nr.unqueued_dirty += stat.nr_unqueued_dirty;
-	sc->nr.writeback += stat.nr_writeback;
-	sc->nr.immediate += stat.nr_immediate;
-	sc->nr.taken += nr_taken;
-	if (type == LRU_GEN_FILE)
-		sc->nr.file_taken += nr_taken;
+	/* Same node flags as shrink_inactive_list(), but without stalling here. */
+	if (stat.nr_writeback && stat.nr_writeback == nr_taken)
+		set_bit(PGDAT_WRITEBACK, &pgdat->flags);
+	if (sane_reclaim(sc)) {
+		if (stat.nr_dirty && stat.nr_dirty == stat.nr_congested)
+			set_bit(PGDAT_CONGESTED, &pgdat->flags);
+		if (stat.nr_unqueued_dirty == nr_taken)
+			set_bit(PGDAT_DIRTY, &pgdat->flags);
+	}
 
 	trace_mm_vmscan_lru_shrink_inactive(pgdat->node_id,
-					    nr_scanned, reclaimed, &stat,
-					    sc->priority,
-					    type == LRU_GEN_FILE);
+			nr_scanned, reclaimed,
+			stat.nr_dirty,  stat.nr_writeback,
+			stat.nr_congested, stat.nr_immediate,
+			stat.nr_activate, stat.nr_ref_keep,
+			stat.nr_unmap_fail,
+			sc->priority, type == LRU_GEN_FILE);
 
 	/*
 	 * To avoid livelock, don't add rejected pages back to the same lists
@@ -4562,7 +4562,7 @@ static int evict_pages(struct lruvec *lruvec, struct scan_control *sc,
 	spin_unlock_irq(&pgdat->lru_lock);
 
 	mem_cgroup_uncharge_list(&list);
-	free_unref_page_list(&list);
+	free_hot_cold_page_list(&list, true);
 
 	sc->nr_reclaimed += reclaimed;
 
