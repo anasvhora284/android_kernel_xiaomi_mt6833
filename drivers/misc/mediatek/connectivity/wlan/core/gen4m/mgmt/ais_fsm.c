@@ -3953,6 +3953,17 @@ aisIndicationOfMediaStateToHost(IN struct ADAPTER *prAdapter,
 				    prAisBssInfo->ucBssIndex,
 				    &rEventConnStatus);
 
+		/* The roam that user space asked for has been reported. Do not
+		 * let its reason leak into later driver roams: when one of
+		 * those fails, aisSearchHandleBssDesc() would report a new
+		 * connection to the current AP and the supplicant would wait
+		 * for a 4-way handshake that never comes.
+		 */
+		if (eConnectionState == MEDIA_STATE_CONNECTED &&
+		    prAisBssInfo->ucReasonOfDisconnect ==
+		    DISCONNECT_REASON_CODE_ROAMING)
+			prAisBssInfo->ucReasonOfDisconnect =
+				DISCONNECT_REASON_CODE_RESERVED;
 
 		prAisBssInfo->eConnectionStateIndicated = eConnectionState;
 		if (eConnectionState == MEDIA_STATE_DISCONNECTED)
