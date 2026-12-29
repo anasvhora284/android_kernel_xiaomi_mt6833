@@ -2590,8 +2590,10 @@ uint8_t rsnCheckSaQueryTimeout(
 {
 	struct AIS_SPECIFIC_BSS_INFO *prBssSpecInfo;
 	struct BSS_INFO *prAisBssInfo;
+	struct AIS_FSM_INFO *prAisFsmInfo;
 	uint32_t now;
 
+	prAisFsmInfo = aisGetAisFsmInfo(prAdapter, ucBssIdx);
 	prBssSpecInfo =
 		aisGetAisSpecBssInfo(prAdapter, ucBssIdx);
 	prAisBssInfo =
@@ -2614,6 +2616,20 @@ uint8_t rsnCheckSaQueryTimeout(
 		if (prAisBssInfo == NULL) {
 			DBGLOG(RSN, ERROR, "prAisBssInfo is NULL");
 		} else if (prAisBssInfo->eConnectionState ==
+		    MEDIA_STATE_CONNECTED &&
+		    (prAisFsmInfo->eCurrentState == AIS_STATE_SEARCH ||
+		     prAisFsmInfo->eCurrentState ==
+		     AIS_STATE_REQ_CHANNEL_JOIN ||
+		     prAisFsmInfo->eCurrentState == AIS_STATE_JOIN)) {
+			/* We are already moving to another AP, so the old one
+			 * has no reason to answer. Do not abort the join. If
+			 * it fails and the old AP has dropped us, its next
+			 * deauth starts a new SA Query.
+			 */
+			DBGLOG(RSN, ERROR,
+			       "SA Query timeout ignored, roaming (state %d)\n",
+			       prAisFsmInfo->eCurrentState);
+		} else if (prAisBssInfo->eConnectionState ==
 		    MEDIA_STATE_CONNECTED) {
 			struct MSG_AIS_ABORT *prAisAbortMsg;
 
@@ -2626,8 +2642,18 @@ uint8_t rsnCheckSaQueryTimeout(
 			prAisAbortMsg->rMsgHdr.eMsgId = MID_SAA_AIS_FSM_ABORT;
 			prAisAbortMsg->ucReasonOfDisconnect =
 			    DISCONNECT_REASON_CODE_DISASSOCIATED;
-			prAisAbortMsg->fgDelayIndication = FALSE;
+			/* Try to reconnect before telling user space, as for
+			 * a protected deauth or disassoc.
+			 */
+			prAisAbortMsg->fgDelayIndication = TRUE;
 			prAisAbortMsg->ucBssIndex = ucBssIdx;
+			if (prAisBssInfo->prStaRecOfAP)
+				prAisBssInfo->u2DeauthReason =
+				    prAisBssInfo->prStaRecOfAP->u2ReasonCode;
+			DBGLOG(RSN, ERROR,
+			       "SA Query timeout, link lost (state %d reason %d)\n",
+			       prAisFsmInfo->eCurrentState,
+			       prAisBssInfo->u2DeauthReason);
 			mboxSendMsg(prAdapter, MBOX_ID_0,
 				    (struct MSG_HDR *) prAisAbortMsg,
 				    MSG_SEND_METHOD_BUF);
