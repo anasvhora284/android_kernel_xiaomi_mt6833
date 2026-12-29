@@ -3149,7 +3149,7 @@ uint8_t aisHandleJoinFailure(IN struct ADAPTER *prAdapter,
 		return AIS_STATE_JOIN_FAILURE;
 	}
 
-	DBGLOG(AIS, INFO,
+	DBGLOG(AIS, ERROR,
 	       "ucJoinFailureCount=%d %d, Status=%d Reason=%d, eConnectionState=%d",
 	       prStaRec->ucJoinFailureCount,
 	       prBssDesc->ucJoinFailureCount,
@@ -4539,6 +4539,11 @@ void aisFsmDisconnect(IN struct ADAPTER *prAdapter,
 #endif
 	nicPmIndicateBssAbort(prAdapter, prAisBssInfo->ucBssIndex);
 
+#if CFG_SUPPORT_802_11W
+	/* A pending SA Query belongs to the AP we are leaving */
+	rsnStopSaQuery(prAdapter, ucBssIndex);
+#endif
+
 #if CFG_SUPPORT_ADHOC
 	if (prAisBssInfo->fgIsBeaconActivated) {
 		nicUpdateBeaconIETemplate(prAdapter,
@@ -5620,6 +5625,11 @@ void aisFsmRoamingDisconnectPrevAP(IN struct ADAPTER *prAdapter,
 		wmmNotifyDisconnected(prAdapter, ucBssIndex);
 
 	nicPmIndicateBssAbort(prAdapter, prAisBssInfo->ucBssIndex);
+
+#if CFG_SUPPORT_802_11W
+	/* A pending SA Query belongs to the AP we are leaving */
+	rsnStopSaQuery(prAdapter, ucBssIndex);
+#endif
 
 	/* Not invoke rlmBssAborted() here to avoid prAisBssInfo->fg40mBwAllowed
 	 * to be reset. RLM related parameters will be reset again when handling
