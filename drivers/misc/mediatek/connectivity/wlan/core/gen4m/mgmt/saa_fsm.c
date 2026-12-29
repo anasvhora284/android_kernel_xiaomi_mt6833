@@ -1232,7 +1232,7 @@ uint32_t saaFsmRunEventRxDeauth(IN struct ADAPTER *prAdapter,
 	prDeauthFrame = (struct WLAN_DEAUTH_FRAME *) prSwRfb->pvHeader;
 	ucWlanIdx = prSwRfb->ucWlanIdx;
 
-	DBGLOG(SAA, INFO, "Rx Deauth frame ,DA[" MACSTR "] SA[" MACSTR
+	DBGLOG(SAA, ERROR, "Rx Deauth frame ,DA[" MACSTR "] SA[" MACSTR
 	       "] BSSID[" MACSTR "] ReasonCode[0x%x]\n",
 	       MAC2STR(prDeauthFrame->aucDestAddr),
 	       MAC2STR(prDeauthFrame->aucSrcAddr),
@@ -1471,7 +1471,7 @@ uint32_t saaFsmRunEventRxDisassoc(IN struct ADAPTER *prAdapter,
 	prDisassocFrame = (struct WLAN_DISASSOC_FRAME *) prSwRfb->pvHeader;
 	ucWlanIdx = prSwRfb->ucWlanIdx;
 
-	DBGLOG(SAA, INFO,
+	DBGLOG(SAA, ERROR,
 	       "Rx Disassoc frame from SA[" MACSTR "] BSSID[" MACSTR
 	       "] DA[" MACSTR "] ReasonCode[0x%x]\n",
 	       MAC2STR(prDisassocFrame->aucSrcAddr),
