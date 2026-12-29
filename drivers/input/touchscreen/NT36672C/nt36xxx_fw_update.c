@@ -1078,5 +1078,11 @@ void Boot_Update_Firmware(struct work_struct *work)
 	mutex_lock(&ts->lock);
 	nvt_update_firmware(parnel.BOOT_UPDATE_FIRMWARE_NAME);
 	mutex_unlock(&ts->lock);
+
+	/*
+	 * The panel waits for tp_to_lcd before it powers off. Only a resume
+	 * used to complete it, so the first screen off after boot timed out.
+	 */
+	complete(&ts->tp_to_lcd);
 }
 #endif /* BOOT_UPDATE_FIRMWARE */
