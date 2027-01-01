@@ -1515,6 +1515,17 @@ static int usbpd_check_plugout(struct usbpd_pm *pdpm)
     return ret;
 }
 
+/* Turning the charge pumps off goes over I2C, which sleeps. The power supply
+ * notifier is atomic, so it cannot be done from there.
+ */
+static void usbpd_plugout_work(struct work_struct *work)
+{
+	struct usbpd_pm *pdpm = container_of(work, struct usbpd_pm,
+					     plugout_work);
+
+	usbpd_check_plugout(pdpm);
+}
+
 static int usbpd_psy_notifier_cb(struct notifier_block *nb, 
 			unsigned long event, void *data)
 {
@@ -1539,7 +1550,7 @@ static int usbpd_psy_notifier_cb(struct notifier_block *nb,
 		|| !pdpm->tcpc || !pdpm->sw_chg)
 		return NOTIFY_OK;
 
-	usbpd_check_plugout(pdpm);
+	schedule_work(&pdpm->plugout_work);
 
 	if (psy == pdpm->cp_psy || psy == pdpm->usb_psy) {
 		spin_lock_irqsave(&pdpm->psy_change_lock, flags);
@@ -1569,6 +1580,7 @@ static int __init usbpd_pm_init(void)
 
 	INIT_WORK(&pdpm->cp_psy_change_work, cp_psy_change_work);
 	INIT_WORK(&pdpm->usb_psy_change_work, usb_psy_change_work);
+	INIT_WORK(&pdpm->plugout_work, usbpd_plugout_work);
 
 	spin_lock_init(&pdpm->psy_change_lock);
 
@@ -1610,6 +1622,7 @@ static void __exit usbpd_pm_exit(void)
 	cancel_delayed_work(&__pdpm->pm_work);
 	cancel_work_sync(&__pdpm->cp_psy_change_work);
 	cancel_work_sync(&__pdpm->usb_psy_change_work);
+	cancel_work_sync(&__pdpm->plugout_work);
 
 }
 
