@@ -17,6 +17,7 @@
 #include <linux/module.h>
 #include <linux/of_device.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <media/v4l2-event.h>
 #include <media/v4l2-mem2mem.h>
 #include <media/videobuf2-dma-contig.h>
@@ -468,3 +469,27 @@ module_platform_driver(mtk_vcodec_enc_driver);
 
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("Mediatek video codec V4L2 encoder driver");
+
+/* The MT6833 DT also has the node of the old encoder driver, at the same
+ * address. Nothing here binds it, and it cannot get a platform device because
+ * the name is taken, so do not try to create one.
+ */
+static int __init mtk_venc_skip_old_node(void)
+{
+	struct device_node *np, *old;
+	struct resource res, old_res;
+
+	np = of_find_compatible_node(NULL, NULL,
+				     "mediatek,mt6833-vcodec-enc");
+	old = of_find_compatible_node(NULL, NULL, "mediatek,venc");
+	if (np && old && !of_address_to_resource(np, 0, &res) &&
+	    !of_address_to_resource(old, 0, &old_res) &&
+	    res.start == old_res.start)
+		of_node_set_flag(old, OF_POPULATED);
+
+	of_node_put(old);
+	of_node_put(np);
+	return 0;
+}
+/* before of_platform_default_populate_init() at arch_initcall_sync */
+arch_initcall(mtk_venc_skip_old_node);
