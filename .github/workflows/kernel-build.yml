@@ -61,9 +61,19 @@ jobs:
       - name: Build Image.gz
         run: |
           export PATH="$PWD/tc/bin:$PATH"
+          set +e
           make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 \
                KCFLAGS=-Wno-error=default-const-init-var-unsafe \
-               -j"$(nproc)" Image.gz 2>&1 | tee build.log | tail -n 40
+               -j"$(nproc)" Image.gz > build.log 2>&1
+          rc=$?
+          set -e
+          if [ $rc -ne 0 ]; then
+            echo "make failed rc=$rc, first errors:"
+            grep -anE 'error:|\*\*\*|undefined reference|No rule' build.log | head -40
+            tail -n 20 build.log
+            exit 1
+          fi
+          tail -n 5 build.log
           test -s out/arch/arm64/boot/Image.gz
           gzip -dc out/arch/arm64/boot/Image.gz | strings | grep -m1 'Linux version'
 
@@ -86,7 +96,10 @@ jobs:
           cp out/arch/arm64/boot/Image.gz out/.config out/System.map build.log SHA256SUMS upload/
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: everpal-kernel-${{ inputs.label }}
-          path: upload/*
+          path: |
+            upload/*
+            build.log
           retention-days: 30
