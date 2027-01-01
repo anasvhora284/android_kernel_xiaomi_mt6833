@@ -509,7 +509,9 @@ static struct page **__iommu_dma_alloc_pages(unsigned int count,
 		/*
 		 * Higher-order allocations are a convenience rather
 		 * than a necessity, hence using __GFP_NORETRY until
-		 * falling back to minimum-order allocations.
+		 * falling back to minimum-order allocations. Nor is it worth
+		 * stalling in direct reclaim or compaction for them; kswapd is
+		 * still woken.
 		 */
 		for (order_mask &= (2U << __fls(count)) - 1;
 		     order_mask; order_mask &= ~order_size) {
@@ -517,7 +519,8 @@ static struct page **__iommu_dma_alloc_pages(unsigned int count,
 
 			order_size = 1U << order;
 			page = alloc_pages((order_mask - order_size) ?
-					   gfp | __GFP_NORETRY : gfp, order);
+					   (gfp & ~__GFP_DIRECT_RECLAIM) |
+					   __GFP_NORETRY : gfp, order);
 			if (!page)
 				continue;
 			if (!order)
