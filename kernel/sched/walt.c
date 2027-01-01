@@ -131,7 +131,12 @@ static void walt_resume(void)
 
 static int walt_suspend(void)
 {
-	ktime_last = ktime_get();
+	/*
+	 * The MediaTek s2idle path calls syscore_suspend() from the idle loop when timekeeping may already be suspended:
+	 * ktime_get() then warns (and dumps a stack) on every suspend, 76 times in 5 minutes in the user's dmesg.
+	 * The fast monotonic clock is the same time and is safe there.
+	 */
+	ktime_last = ns_to_ktime(ktime_get_mono_fast_ns());
 	walt_ktime_suspended = true;
 	return 0;
 }
