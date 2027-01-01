@@ -32,11 +32,11 @@
 static DEFINE_STATIC_KEY_FALSE(page_migration_static_key);
 
 /* -1 as default, 0 when manually set as off and 1 when manually set as on */
-#ifdef __ANDROID_COMMON_KERNEL__
+#if defined(__ANDROID_COMMON_KERNEL__) || (KERNEL_VERSION(5, 0, 0) > LINUX_VERSION_CODE)
 static int kbase_page_migration_enabled;
 #else
 static int kbase_page_migration_enabled = -1;
-#endif /* __ANDROID_COMMON_KERNEL__ */
+#endif /* __ANDROID_COMMON_KERNEL__ || < 5.0 */
 module_param(kbase_page_migration_enabled, int, 0444);
 MODULE_PARM_DESC(kbase_page_migration_enabled,
 		 "Explicitly enable or disable page migration with 1 or 0 respectively.");

@@ -41,7 +41,10 @@
 #endif
 
 #if KERNEL_VERSION(4, 16, 0) > LINUX_VERSION_CODE
+/* Linux 4.14.357 backports __poll_t in <uapi/linux/types.h>. */
+#if KERNEL_VERSION(4, 14, 0) > LINUX_VERSION_CODE
 typedef unsigned int __poll_t;
+#endif
 
 #ifndef HRTIMER_MODE_REL_SOFT
 #define HRTIMER_MODE_REL_SOFT HRTIMER_MODE_REL

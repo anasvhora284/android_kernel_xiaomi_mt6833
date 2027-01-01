@@ -26,7 +26,8 @@
 #include <linux/of.h>
 #include <linux/version.h>
 
-#if (KERNEL_VERSION(4, 17, 0) > LINUX_VERSION_CODE)
+/* Linux 4.14.357 backports vm_fault_t in <linux/mm_types.h>. */
+#if (KERNEL_VERSION(4, 14, 0) > LINUX_VERSION_CODE)
 typedef int vm_fault_t;
 #endif
 
