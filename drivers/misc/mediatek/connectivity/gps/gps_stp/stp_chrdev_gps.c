@@ -1501,15 +1501,28 @@ static void GPS_exit(void)
 #endif
 }
 
+static bool gps_inited;
+
 int mtk_wcn_stpgps_drv_init(void)
 {
-	return GPS_init();
+	int ret;
+
+	/* Built in, so module_init has run this already when the WMT loader
+	 * asks for it again
+	 */
+	if (gps_inited)
+		return 0;
+
+	ret = GPS_init();
+	gps_inited = !ret;
+	return ret;
 }
 EXPORT_SYMBOL(mtk_wcn_stpgps_drv_init);
 
 void mtk_wcn_stpgps_drv_exit(void)
 {
-	return GPS_exit();
+	gps_inited = false;
+	GPS_exit();
 }
 EXPORT_SYMBOL(mtk_wcn_stpgps_drv_exit);
 
