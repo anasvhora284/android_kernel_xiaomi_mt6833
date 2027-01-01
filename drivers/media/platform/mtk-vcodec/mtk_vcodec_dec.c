@@ -133,6 +133,7 @@ static struct vb2_buffer *get_display_buffer(struct mtk_vcodec_ctx *ctx,
 {
 	struct vdec_fb *disp_frame_buffer = NULL;
 	struct mtk_video_dec_buf *dstbuf;
+	bool no_output = false;
 	unsigned int i = 0;
 	unsigned int num_planes = 0;
 
@@ -161,15 +162,37 @@ static struct vb2_buffer *get_display_buffer(struct mtk_vcodec_ctx *ctx,
 
 	dstbuf = container_of(disp_frame_buffer, struct mtk_video_dec_buf,
 						  frame_buffer);
+	if (disp_frame_buffer->status & FB_ST_NO_GENERATED) {
+		no_output = true;
+		disp_frame_buffer->status &= ~FB_ST_NO_GENERATED;
+	}
+	if (disp_frame_buffer->status & FB_ST_CROP_CHANGED) {
+		dstbuf->flags |= CROP_CHANGED;
+		disp_frame_buffer->status &= ~FB_ST_CROP_CHANGED;
+	}
 	num_planes = dstbuf->vb.vb2_buf.num_planes;
 	mutex_lock(&ctx->buf_lock);
 	if (dstbuf->used) {
 		for (i = 0; i < num_planes; i++) {
 			vb2_set_plane_payload(&dstbuf->vb.vb2_buf, i,
-				ctx->picinfo.fb_sz[i]);
+				no_output ? 0 : ctx->picinfo.fb_sz[i]);
 		}
 
 		dstbuf->ready_to_display = true;
+
+		switch (disp_frame_buffer->frame_type) {
+		case MTK_FRAME_I:
+			dstbuf->vb.flags |= V4L2_BUF_FLAG_KEYFRAME;
+			break;
+		case MTK_FRAME_P:
+			dstbuf->vb.flags |= V4L2_BUF_FLAG_PFRAME;
+			break;
+		case MTK_FRAME_B:
+			dstbuf->vb.flags |= V4L2_BUF_FLAG_BFRAME;
+			break;
+		default:
+			break;
+		}
 
 		if (got_early_eos &&
 			dstbuf->vb.vb2_buf.timestamp == ctx->input_max_ts)
@@ -177,13 +200,15 @@ static struct vb2_buffer *get_display_buffer(struct mtk_vcodec_ctx *ctx,
 
 		dstbuf->vb.vb2_buf.timestamp =
 				disp_frame_buffer->timestamp;
+		dstbuf->vb.field = disp_frame_buffer->field;
 
 		mtk_v4l2_debug(2,
-			"[%d]status=%x queue id=%d to done_list %d %d flag=%x pts=%llu",
+			"[%d]status=%x queue id=%d to done_list %d %d flag=%x field=%d pts=%llu",
 			ctx->id, disp_frame_buffer->status,
 			dstbuf->vb.vb2_buf.index,
 			dstbuf->queued_in_vb2, got_early_eos,
-			dstbuf->vb.flags, dstbuf->vb.vb2_buf.timestamp);
+			dstbuf->vb.flags, dstbuf->vb.field,
+			dstbuf->vb.vb2_buf.timestamp);
 
 		v4l2_m2m_buf_done(&dstbuf->vb, VB2_BUF_STATE_DONE);
 		ctx->decoded_frame_cnt++;
@@ -241,6 +266,20 @@ static struct vb2_buffer *get_free_buffer(struct mtk_vcodec_ctx *ctx)
 		}
 		dstbuf->used = false;
 		if ((dstbuf->queued_in_vb2) &&
+			(dstbuf->queued_in_v4l2) &&
+			(free_frame_buffer->status & FB_ST_EOS)) {
+			free_frame_buffer->status &= ~FB_ST_EOS;
+			dstbuf->vb.vb2_buf.timestamp = 0;
+			memset(&dstbuf->vb.timecode, 0,
+				sizeof(struct v4l2_timecode));
+			dstbuf->vb.flags |= V4L2_BUF_FLAG_LAST;
+			for (i = 0; i < (int)free_frame_buffer->num_planes; i++)
+				vb2_set_plane_payload(&dstbuf->vb.vb2_buf, i, 0);
+			mtk_v4l2_debug(2,
+				"[%d] EOS free_list id=%d to done_list",
+				ctx->id, dstbuf->vb.vb2_buf.index);
+			v4l2_m2m_buf_done(&dstbuf->vb, VB2_BUF_STATE_DONE);
+		} else if ((dstbuf->queued_in_vb2) &&
 			(dstbuf->queued_in_v4l2) &&
 			(free_frame_buffer->status == FB_ST_FREE)) {
 			/*
@@ -437,7 +476,7 @@ static void mtk_vdec_pic_info_update(struct mtk_vcodec_ctx *ctx)
 {
 	unsigned int dpbsize = 0;
 	int ret;
-	struct mtk_color_desc color_desc = {.is_hdr = 0};
+	struct mtk_color_desc color_desc = {.hdr_type = 0};
 
 	if (vdec_if_get_param(ctx,
 						  GET_PARAM_PIC_INFO,
@@ -462,7 +501,7 @@ static void mtk_vdec_pic_info_update(struct mtk_vcodec_ctx *ctx)
 
 	ret = vdec_if_get_param(ctx, GET_PARAM_COLOR_DESC, &color_desc);
 	if (ret == 0) {
-		ctx->last_is_hdr = color_desc.is_hdr;
+		ctx->last_is_hdr = color_desc.hdr_type;
 	}
 
 	mtk_v4l2_debug(1,
@@ -573,7 +612,7 @@ static void mtk_vdec_worker(struct work_struct *work)
 	struct vb2_v4l2_buffer *dst_vb2_v4l2, *src_vb2_v4l2;
 	unsigned int fourcc = ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc;
 	unsigned int dpbsize = 0;
-	struct mtk_color_desc color_desc = {.is_hdr = 0};
+	struct mtk_color_desc color_desc = {.hdr_type = 0};
 
 	mutex_lock(&ctx->worker_lock);
 	if (ctx->state != MTK_STATE_HEADER) {
@@ -655,11 +694,16 @@ static void mtk_vdec_worker(struct work_struct *work)
 
 
 	if (src_buf_info->lastframe == EOS) {
+		struct vdec_fb drain_fb;
+
 		mtk_v4l2_debug(4, "===>[%d] vdec_if_decode() EOS ===> %d %d",
 			ctx->id, src_buf->planes[0].bytesused,
 			src_buf->planes[0].length);
 
-		vdec_if_decode(ctx, NULL, NULL, &src_chg);
+		memset(&drain_fb, 0, sizeof(drain_fb));
+		if (src_buf->planes[0].bytesused == 0)
+			drain_fb.status = FB_ST_EOS;
+		vdec_if_decode(ctx, NULL, &drain_fb, &src_chg);
 
 		mtk_vdec_put_fb(ctx, -1);
 		v4l2_m2m_src_buf_remove(ctx->m2m_ctx);
@@ -840,8 +884,8 @@ static void mtk_vdec_worker(struct work_struct *work)
 		}
 		ret = vdec_if_get_param(ctx, GET_PARAM_COLOR_DESC, &color_desc);
 		if (ret == 0) {
-			ctx->is_hdr = color_desc.is_hdr;
-			ctx->last_is_hdr = color_desc.is_hdr;
+			ctx->is_hdr = color_desc.hdr_type;
+			ctx->last_is_hdr = color_desc.hdr_type;
 		} else {
 			mtk_v4l2_err("[%d] GET_PARAM_COLOR_DESC fail=%d",
 				 ctx->id, ret);
@@ -2020,12 +2064,16 @@ static int vb2ops_vdec_buf_prepare(struct vb2_buffer *vb)
 			}
 			mtkbuf->frame_buffer.dma_general_addr =
 				sg_dma_address(sgt->sgl);
+			mtkbuf->frame_buffer.general_buf_fd =
+				mtkbuf->general_user_fd;
 			dma_buf_unmap_attachment(buf_att, sgt, DMA_TO_DEVICE);
 			dma_buf_detach(mtkbuf->frame_buffer.dma_general_buf,
 				buf_att);
 
-		} else
+		} else {
 			mtkbuf->frame_buffer.dma_general_buf = 0;
+			mtkbuf->frame_buffer.general_buf_fd = -1;
+		}
 		mtk_v4l2_debug(4,
 			"dma_buf_get general_buf fd=%d, dma_buf=%p, DMA=%lx",
 			mtkbuf->general_user_fd,
@@ -2332,7 +2380,7 @@ static void vb2ops_vdec_buf_queue(struct vb2_buffer *vb)
 
 	ret = vdec_if_get_param(ctx, GET_PARAM_COLOR_DESC, &color_desc);
 	if (ret == 0) {
-		ctx->last_is_hdr = color_desc.is_hdr;
+		ctx->last_is_hdr = color_desc.hdr_type;
 	} else {
 		mtk_v4l2_err("[%d] GET_PARAM_COLOR_DESC fail=%d",
 		ctx->id, ret);
@@ -2344,7 +2392,7 @@ static void vb2ops_vdec_buf_queue(struct vb2_buffer *vb)
 	if (!vb2_is_streaming(dst_vq)) {
 		ctx->picinfo = ctx->last_decoded_picinfo;
 		ctx->dpb_size = dpbsize;
-		ctx->is_hdr = color_desc.is_hdr;
+		ctx->is_hdr = color_desc.hdr_type;
 	}
 
 	ctx->state = MTK_STATE_HEADER;
@@ -2432,6 +2480,10 @@ static void vb2ops_vdec_buf_cleanup(struct vb2_buffer *vb)
 		struct mtk_video_dec_buf, vb);
 
 	ctx = vb2_get_drv_priv(vb->vb2_queue);
+	if (vb->vb2_queue->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)
+		mtk_vcodec_forget_id(ctx->fb_ids, vb);
+	else
+		mtk_vcodec_forget_id(ctx->bs_ids, vb);
 	if (vb->vb2_queue->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
 		!vb2_is_streaming(vb->vb2_queue)) {
 		mutex_lock(&ctx->buf_lock);
@@ -2632,7 +2684,7 @@ static int mtk_vdec_g_v_ctrl(struct v4l2_ctrl *ctrl)
 	struct mtk_vcodec_ctx *ctx = ctrl_to_ctx(ctrl);
 	int ret = 0;
 	static unsigned int value;
-	struct mtk_color_desc *color_desc;
+	struct mtk_color_desc color_desc = {0};
 
 	switch (ctrl->id) {
 	case V4L2_CID_MIN_BUFFERS_FOR_CAPTURE:
@@ -2654,11 +2706,13 @@ static int mtk_vdec_g_v_ctrl(struct v4l2_ctrl *ctrl)
 					   *(ctrl->p_new.p_u32));
 		break;
 	case V4L2_CID_MPEG_MTK_COLOR_DESC:
-		color_desc = (struct mtk_color_desc *)ctrl->p_new.p_u32;
-		if (vdec_if_get_param(ctx, GET_PARAM_COLOR_DESC, color_desc)
+		if (vdec_if_get_param(ctx, GET_PARAM_COLOR_DESC, &color_desc)
 		    != 0) {
 			mtk_v4l2_err("[%d] Error!! Cannot get param", ctx->id);
 			ret = -EINVAL;
+		} else {
+			memcpy(ctrl->p_new.p_u32, &color_desc,
+				MTK_COLOR_DESC_USER_SIZE);
 		}
 		break;
 	case V4L2_CID_MPEG_MTK_ASPECT_RATIO:
@@ -2798,7 +2852,7 @@ static const struct v4l2_ctrl_config mtk_color_desc_ctrl = {
 	.max = 0x00ffffff,
 	.step = 1,
 	.def = 0,
-	.dims = { sizeof(struct mtk_color_desc)/sizeof(u32) },
+	.dims = { MTK_COLOR_DESC_USER_SIZE / sizeof(u32) },
 };
 
 static const struct v4l2_ctrl_config mtk_interlacing_ctrl = {
