@@ -131,7 +131,10 @@ static void walt_resume(void)
 
 static int walt_suspend(void)
 {
-	ktime_last = ktime_get();
+	/* The MediaTek s2idle path gets here from the idle loop with
+	 * timekeeping suspended, where ktime_get() warns
+	 */
+	ktime_last = ns_to_ktime(ktime_get_mono_fast_ns());
 	walt_ktime_suspended = true;
 	return 0;
 }
