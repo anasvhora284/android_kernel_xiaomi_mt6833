@@ -31,6 +31,9 @@
 #if IS_ENABLED(CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD)
 #include <mali_kbase_gpu_metrics.h>
 #endif
+#if IS_ENABLED(CONFIG_MTK_GPU_DEBUG) || IS_ENABLED(CONFIG_MTK_GPU_DEBUG_DFD)
+#include <mtk_gpufreq.h>
+#endif
 
 /*
  * Hold the runpool_mutex for this
@@ -170,11 +173,23 @@ static enum hrtimer_restart timer_callback(struct hrtimer *timer)
 					 */
 #if !KBASE_DISABLE_SCHEDULING_HARD_STOPS
 					u32 ms = js_devdata->scheduling_period_ns / 1000000u;
+
+#if IS_ENABLED(CONFIG_MTK_GPU_DEBUG)
+					mt_gpufreq_dump_infra_status();
+#endif
 					dev_warn(
 						kbdev->dev,
 						"JS: Job Hard-Stopped (took more than %u ticks at %u ms/tick)",
 						ticks, ms);
 					kbase_job_slot_hardstop(atom->kctx, s, atom);
+#if IS_ENABLED(CONFIG_MTK_GPU_DEBUG_DFD)
+					if (mt_gpufreq_is_dfd_force_dump() == 1 ||
+					    mt_gpufreq_is_dfd_force_dump() == 2) {
+						pr_info("gpu dfd force dump\n");
+						mt_gpufreq_software_trigger_dfd();
+						BUG_ON(1);
+					}
+#endif
 #endif
 				} else if (ticks == gpu_reset_ticks) {
 					/* Job has been scheduled for at least
@@ -205,11 +220,23 @@ static enum hrtimer_restart timer_callback(struct hrtimer *timer)
 					 */
 #if !KBASE_DISABLE_SCHEDULING_HARD_STOPS
 					u32 ms = js_devdata->scheduling_period_ns / 1000000u;
+
+#if IS_ENABLED(CONFIG_MTK_GPU_DEBUG)
+					mt_gpufreq_dump_infra_status();
+#endif
 					dev_warn(
 						kbdev->dev,
 						"JS: Job Hard-Stopped (took more than %u ticks at %u ms/tick)",
 						ticks, ms);
 					kbase_job_slot_hardstop(atom->kctx, s, atom);
+#if IS_ENABLED(CONFIG_MTK_GPU_DEBUG_DFD)
+					if (mt_gpufreq_is_dfd_force_dump() == 1 ||
+					    mt_gpufreq_is_dfd_force_dump() == 2) {
+						pr_info("gpu dfd force dump\n");
+						mt_gpufreq_software_trigger_dfd();
+						BUG_ON(1);
+					}
+#endif
 #endif
 				} else if (ticks == js_devdata->gpu_reset_ticks_dumping) {
 					/* Job has been scheduled for at least

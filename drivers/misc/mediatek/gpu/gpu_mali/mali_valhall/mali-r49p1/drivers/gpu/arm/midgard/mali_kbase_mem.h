@@ -40,6 +40,13 @@
 #include "mali_kbase_reg_track.h"
 #include "mali_kbase_mem_migrate.h"
 
+#if IS_ENABLED(CONFIG_MTK_IOMMU_V2)
+#include <mtk/ion_drv.h>
+#include <mtk/mtk_ion.h>
+#include <ion.h>
+#include <mach/mt_iommu.h>
+#endif
+
 #include <linux/version_compat_defs.h>
 #include <linux/sched/mm.h>
 #include <linux/kref.h>
@@ -368,6 +375,10 @@ struct kbase_mem_phy_alloc {
 			unsigned int current_mapping_usage_count;
 			struct sg_table *sgt;
 			bool need_sync;
+#if IS_ENABLED(CONFIG_MTK_IOMMU_V2)
+			struct ion_client *ion_client;
+			struct ion_handle *ion_handle;
+#endif
 		} umm;
 		struct {
 			u64 stride;

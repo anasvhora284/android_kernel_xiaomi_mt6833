@@ -36,6 +36,7 @@
 #include <backend/gpu/mali_kbase_pm_internal.h>
 #include <linux/of_platform.h>
 #include <linux/moduleparam.h>
+#include <mtk_gpufreq.h>
 
 #define PRIV_DATA_REGDUMP(kbdev) \
 	(((struct kbasep_gpuprops_priv_data *)((kbdev)->gpu_props.priv_data))->regdump)
@@ -52,6 +53,7 @@ int kbase_gpuprops_get_curr_config_props(struct kbase_device *kbdev,
 					 struct curr_config_props *const curr_config)
 {
 	struct kbase_current_config_regdump curr_config_regdump;
+	u64 force_shader_present;
 	int err;
 
 	if (WARN_ON(!kbdev) || WARN_ON(!curr_config))
@@ -73,6 +75,18 @@ int kbase_gpuprops_get_curr_config_props(struct kbase_device *kbdev,
 	curr_config->l2_present = curr_config_regdump.l2_present;
 
 	curr_config->shader_present = curr_config_regdump.shader_present;
+
+	/* MTK Modify: Force to set current shader_present. */
+	force_shader_present = (u64)mt_gpufreq_get_shader_present();
+	if (force_shader_present != 0 &&
+	    (force_shader_present != curr_config->shader_present) &&
+	    (force_shader_present & curr_config->shader_present)) {
+		dev_info(kbdev->dev, "Force curr_config shader_present from 0x%llX to 0x%llX",
+			 curr_config->shader_present,
+			 force_shader_present & curr_config->shader_present);
+
+		curr_config->shader_present &= force_shader_present;
+	}
 
 	curr_config->num_cores = hweight64(curr_config->shader_present);
 
@@ -216,11 +230,25 @@ static int kbase_gpuprops_get_props(struct kbase_device *kbdev)
 		return err;
 
 	gpu_props->shader_present = regdump->shader_present;
+	{
+		u64 force_shader_present = (u64)mt_gpufreq_get_shader_present();
+
+		/* MTK Modify: Force to set current shader_present. */
+		if (force_shader_present != 0 &&
+		    (force_shader_present != gpu_props->shader_present) &&
+		    (force_shader_present & gpu_props->shader_present)) {
+			dev_info(kbdev->dev, "Force shader_present from 0x%llX to 0x%llX",
+				 gpu_props->shader_present,
+				 force_shader_present & gpu_props->shader_present);
+
+			gpu_props->shader_present &= force_shader_present;
+		}
+	}
 	gpu_props->tiler_present = regdump->tiler_present;
 	gpu_props->stack_present = regdump->stack_present;
 	gpu_props->l2_present = regdump->l2_present;
 
-	gpu_props->num_cores = hweight64(regdump->shader_present);
+	gpu_props->num_cores = hweight64(gpu_props->shader_present);
 	gpu_props->num_core_groups = hweight64(regdump->l2_present);
 
 	{

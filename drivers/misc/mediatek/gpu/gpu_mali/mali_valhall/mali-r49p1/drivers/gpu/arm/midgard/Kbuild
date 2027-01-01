@@ -68,6 +68,10 @@ endif
 # Configurations
 #
 
+# *** MTK ***
+include $(src)/Kbuild-mtk-custom-env
+include $(src)/platform/mtk_platform_common/Kbuild
+
 # Driver version string which is returned to userspace via an ioctl
 MALI_RELEASE_NAME ?= '"r49p1-04eac0"'
 # Set up defaults if not defined by build system
@@ -80,8 +84,14 @@ else
 endif
 MALI_COVERAGE ?= 0
 
+# *** MTK ***
+CONFIG_MALI_PLATFORM_NAME ?= $(CONFIG_MALI_PLATFORM_THIRDPARTY_NAME)
 # Kconfig passes in the name with quotes for in-tree builds - remove them.
 MALI_PLATFORM_DIR := $(shell echo $(CONFIG_MALI_PLATFORM_NAME))
+ifeq ($(CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM), y)
+    include $(srctree)/drivers/misc/mediatek/trusted_mem/Makefile.include
+    ccflags-y += -I$(srctree)/drivers/staging/android/ion
+endif
 
 ifeq ($(CONFIG_MALI_CSF_SUPPORT),y)
     MALI_JIT_PRESSURE_LIMIT_BASE = 0
@@ -108,7 +118,7 @@ endif
 #
 # ccflags
 #
-ccflags-y = \
+ccflags-y += \
     -DMALI_CUSTOMER_RELEASE=$(MALI_CUSTOMER_RELEASE) \
     -DMALI_USE_CSF=$(MALI_USE_CSF) \
     -DMALI_KERNEL_TEST_API=$(MALI_KERNEL_TEST_API) \
@@ -116,6 +126,7 @@ ccflags-y = \
     -DMALI_COVERAGE=$(MALI_COVERAGE) \
     -DMALI_RELEASE_NAME=$(MALI_RELEASE_NAME) \
     -DMALI_JIT_PRESSURE_LIMIT_BASE=$(MALI_JIT_PRESSURE_LIMIT_BASE) \
+    -DMALI_KBASE_BUILD \
     -DMALI_PLATFORM_DIR=$(MALI_PLATFORM_DIR)
 
 
@@ -132,6 +143,7 @@ ccflags-y += \
     -I$(srctree)/drivers/staging/android \
     -I$(src) \
     -I$(src)/platform/$(MALI_PLATFORM_DIR) \
+    -I$(src)/platform/mtk_platform_common \
     -I$(src)/../../../base \
     -I$(src)/../../../../include
 
@@ -165,6 +177,7 @@ mali_kbase-y := \
     mali_kbase_core_linux.o \
     mali_kbase_mem_profile_debugfs.o \
     mali_kbase_disjoint_events.o \
+    mali_kbase_gator_api.o \
     mali_kbase_debug_mem_view.o \
     mali_kbase_debug_mem_zones.o \
     mali_kbase_debug_mem_allocs.o \

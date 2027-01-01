@@ -726,6 +726,9 @@ static bool jd_submit_atom(struct kbase_context *const kctx,
 	katom->core_req = user_atom->core_req;
 	katom->jobslot = user_atom->jobslot;
 	katom->seq_nr = user_atom->seq_nr;
+#if defined(MTK_GPU_BM_2)
+	katom->frame_nr = user_atom->frame_nr;
+#endif
 	katom->atom_flags = 0;
 	katom->need_cache_flush_cores_retained = 0;
 	katom->pre_dep = NULL;
@@ -950,6 +953,8 @@ static bool jd_submit_atom(struct kbase_context *const kctx,
 	katom->work_id = atomic_inc_return(&jctx->work_id);
 	trace_gpu_job_enqueue(kctx->id, katom->work_id,
 			      kbasep_map_core_reqs_to_string(katom->core_req));
+#elif defined(MTK_GPU_BM_2)
+	katom->work_id = atomic_inc_return(&jctx->work_id);
 #endif
 
 	if (queued && !IS_GPU_ATOM(katom))

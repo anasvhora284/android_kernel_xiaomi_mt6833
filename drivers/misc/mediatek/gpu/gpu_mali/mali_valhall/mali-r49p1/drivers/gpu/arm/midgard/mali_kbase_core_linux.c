@@ -121,6 +121,19 @@
 
 #include <mali_kbase_caps.h>
 
+#include "platform/mtk_platform_common.h"
+#include <mtk_gpufreq.h>
+
+#if defined(MTK_GPU_BM_2)
+#include <gpu_bm.h>
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SSPM_SUPPORT)
+#include <sspm_reservedmem_define.h>
+static phys_addr_t rec_phys_addr, rec_virt_addr;
+static unsigned long long rec_size;
+struct v1_data *gpu_info_ref;
+#endif
+#endif
+
 #define KERNEL_SIDE_DDK_VERSION_STRING "K:" MALI_RELEASE_NAME "(GPL)"
 
 /**
@@ -130,6 +143,47 @@
  */
 #define KBASE_API_VERSION(major, minor) \
 	((((major)&0xFFFU) << 20U) | (((minor)&0xFFFU) << 8U) | ((0U & 0xFFU) << 0U))
+
+#if defined(MTK_GPU_BM_2)
+static void get_rec_addr(void)
+{
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SSPM_SUPPORT)
+	int i;
+	unsigned char *ptr;
+
+	/* get sspm reserved mem */
+	rec_phys_addr = sspm_reserve_mem_get_phys(GPU_MEM_ID);
+	rec_virt_addr = sspm_reserve_mem_get_virt(GPU_MEM_ID);
+	rec_size = sspm_reserve_mem_get_size(GPU_MEM_ID);
+
+	/* clear */
+	ptr = (unsigned char *)(uintptr_t)rec_virt_addr;
+	for (i = 0; i < rec_size; i++)
+		ptr[i] = 0x0;
+
+	gpu_info_ref = (struct v1_data *)(uintptr_t)rec_virt_addr;
+#endif
+}
+
+static int mtk_bandwith_resource_init(struct kbase_device *kbdev)
+{
+	int err = 0;
+
+	get_rec_addr();
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SSPM_SUPPORT)
+	if (gpu_info_ref == NULL) {
+		err = -1;
+		pr_debug("%s: get sspm reserved memory fail\n", __func__);
+		return err;
+	}
+	kbdev->v1 = gpu_info_ref;
+	kbdev->v1->version = 1;
+	kbdev->job_status_addr.phyaddr = rec_phys_addr;
+	MTKGPUQoS_setup(kbdev->v1, kbdev->job_status_addr.phyaddr, rec_size);
+#endif
+	return err;
+}
+#endif
 
 /**
  * struct mali_kbase_capability_def - kbase capabilities table
@@ -5638,6 +5692,34 @@ static struct attribute *kbase_scheduling_attrs[] = {
 	NULL
 };
 
+static ssize_t total_gpu_mem_show(struct device *dev, struct device_attribute *attr,
+				  char *const buf)
+{
+	struct kbase_device *kbdev = to_kbase_device(dev);
+
+	CSTD_UNUSED(attr);
+	if (!kbdev)
+		return -ENODEV;
+
+	return sysfs_emit(buf, "%lu\n",
+			  (unsigned long)kbdev->total_gpu_pages << PAGE_SHIFT);
+}
+static DEVICE_ATTR_RO(total_gpu_mem);
+
+static ssize_t dma_buf_gpu_mem_show(struct device *dev, struct device_attribute *attr,
+				    char *const buf)
+{
+	struct kbase_device *kbdev = to_kbase_device(dev);
+
+	CSTD_UNUSED(attr);
+	if (!kbdev)
+		return -ENODEV;
+
+	return sysfs_emit(buf, "%lu\n",
+			  (unsigned long)kbdev->dma_buf_pages << PAGE_SHIFT);
+}
+static DEVICE_ATTR_RO(dma_buf_gpu_mem);
+
 static struct attribute *kbase_attrs[] = {
 #ifdef CONFIG_MALI_DEBUG
 	&dev_attr_debug_command.attr,
@@ -5674,6 +5756,8 @@ static struct attribute *kbase_attrs[] = {
 #if !MALI_USE_CSF
 	&dev_attr_js_ctx_scheduling_mode.attr,
 #endif /* !MALI_USE_CSF */
+	&dev_attr_total_gpu_mem.attr,
+	&dev_attr_dma_buf_gpu_mem.attr,
 	NULL
 };
 
@@ -5723,7 +5807,11 @@ int kbase_sysfs_init(struct kbase_device *kbdev)
 		dev_err(kbdev->dev, "Creation of %s sysfs group failed", SYSFS_MEMPOOL_GROUP);
 		sysfs_remove_group(&kbdev->dev->kobj, &kbase_scheduling_attr_group);
 		sysfs_remove_group(&kbdev->dev->kobj, &kbase_attr_group);
+		put_device(kbdev->dev);
+		return err;
 	}
+
+	kbdev->proc_sysfs_node = kobject_create_and_add("kprcs", &kbdev->dev->kobj);
 
 	return err;
 }
@@ -5733,6 +5821,11 @@ void kbase_sysfs_term(struct kbase_device *kbdev)
 	sysfs_remove_group(&kbdev->dev->kobj, &kbase_mempool_attr_group);
 	sysfs_remove_group(&kbdev->dev->kobj, &kbase_scheduling_attr_group);
 	sysfs_remove_group(&kbdev->dev->kobj, &kbase_attr_group);
+	if (kbdev->proc_sysfs_node) {
+		kobject_del(kbdev->proc_sysfs_node);
+		kobject_put(kbdev->proc_sysfs_node);
+		kbdev->proc_sysfs_node = NULL;
+	}
 	put_device(kbdev->dev);
 }
 
@@ -5743,6 +5836,9 @@ static int kbase_platform_device_remove(struct platform_device *pdev)
 	if (!kbdev)
 		return -ENODEV;
 
+#if IS_ENABLED(CONFIG_PROC_FS)
+	mtk_common_procfs_exit();
+#endif
 	kbase_device_term(kbdev);
 	dev_set_drvdata(kbdev->dev, NULL);
 	kbase_device_free(kbdev);
@@ -5774,6 +5870,13 @@ static int kbase_platform_device_probe(struct platform_device *pdev)
 {
 	struct kbase_device *kbdev;
 	int err = 0;
+
+	/* MTK: make sure gpufreq driver is ready */
+	pr_info("%s start\n", __func__);
+	if (mt_gpufreq_not_ready()) {
+		pr_info("gpufreq driver is not ready: %d\n", -EPROBE_DEFER);
+		return -EPROBE_DEFER;
+	}
 
 	mali_kbase_print_cs_experimental();
 
@@ -5817,6 +5920,12 @@ static int kbase_platform_device_probe(struct platform_device *pdev)
 		dev_info(kbdev->dev, KBASE_COMPILED_MMAP_MIN_ADDR_MSG);
 #endif
 
+#if IS_ENABLED(CONFIG_PROC_FS)
+		mtk_common_procfs_init();
+#endif
+#if defined(MTK_GPU_BM_2)
+		mtk_bandwith_resource_init(kbdev);
+#endif
 		dev_info(kbdev->dev, "Probed as %s\n", dev_name(kbdev->mdev.this_device));
 		if (PAGE_SHIFT != 12)
 			dev_warn(kbdev->dev, "Experimental feature: %s with Page Size of %luKiB",

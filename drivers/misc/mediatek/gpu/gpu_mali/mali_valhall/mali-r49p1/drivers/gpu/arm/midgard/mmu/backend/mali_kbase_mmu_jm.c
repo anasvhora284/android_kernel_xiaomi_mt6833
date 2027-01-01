@@ -29,6 +29,9 @@
 #include <device/mali_kbase_device.h>
 #include <mali_kbase_as_fault_debugfs.h>
 #include <mmu/mali_kbase_mmu_internal.h>
+#if IS_ENABLED(CONFIG_MTK_GPU_DEBUG)
+#include <mtk_gpufreq.h>
+#endif
 #include <mmu/mali_kbase_mmu_faults_decoder.h>
 
 void kbase_mmu_get_as_setup(struct kbase_mmu_table *mmut, struct kbase_mmu_setup *const setup)
@@ -118,6 +121,9 @@ void kbase_mmu_report_fault_and_kill(struct kbase_context *kctx, struct kbase_as
 		const u32 exception_type = AS_FAULTSTATUS_EXCEPTION_TYPE_GET(status);
 		const u32 access_type = AS_FAULTSTATUS_ACCESS_TYPE_GET(status);
 		const u32 source_id = AS_FAULTSTATUS_SOURCE_ID_GET(status);
+#if IS_ENABLED(CONFIG_MTK_GPU_DEBUG)
+		mt_gpufreq_dump_infra_status();
+#endif
 		/* terminal fault, print info about the fault */
 		if (kbdev->gpu_props.gpu_id.product_model < GPU_ID_MODEL_MAKE(9, 0)) {
 			dev_err(kbdev->dev,
