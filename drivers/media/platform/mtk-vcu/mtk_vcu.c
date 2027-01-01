@@ -2498,6 +2498,19 @@ static void probe_death_signal(void *ignore, int sig, struct siginfo *info,
 	}
 }
 
+/* Not every SoC has every codec event, e.g. MT6833 has no LAT core. The DT
+ * lists the ones it has, so do not report the others as errors.
+ */
+static int vcu_gce_event(struct device *dev, const char *name)
+{
+	int index = of_property_match_string(dev->of_node,
+					     "gce-event-names", name);
+
+	if (index < 0)
+		return index;
+	return cmdq_dev_get_event(dev, name);
+}
+
 static int mtk_vcu_probe(struct platform_device *pdev)
 {
 	struct mtk_vcu *vcu;
@@ -2699,76 +2712,76 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 	for (i = 0; i < GCE_EVENT_MAX; i++)
 		vcu->gce_codec_eid[i] = -1;
 	vcu->gce_codec_eid[VDEC_EVENT_0] =
-		cmdq_dev_get_event(dev, "vdec_pic_start");
+		vcu_gce_event(dev, "vdec_pic_start");
 	vcu->gce_codec_eid[VDEC_EVENT_1] =
-		cmdq_dev_get_event(dev, "vdec_decode_done");
+		vcu_gce_event(dev, "vdec_decode_done");
 	vcu->gce_codec_eid[VDEC_EVENT_2] =
-		cmdq_dev_get_event(dev, "vdec_pause");
+		vcu_gce_event(dev, "vdec_pause");
 	vcu->gce_codec_eid[VDEC_EVENT_3] =
-		cmdq_dev_get_event(dev, "vdec_dec_error");
+		vcu_gce_event(dev, "vdec_dec_error");
 	vcu->gce_codec_eid[VDEC_EVENT_4] =
-		cmdq_dev_get_event(dev, "vdec_mc_busy_overflow_timeout");
+		vcu_gce_event(dev, "vdec_mc_busy_overflow_timeout");
 	vcu->gce_codec_eid[VDEC_EVENT_5] =
-		cmdq_dev_get_event(dev, "vdec_all_dram_req_done");
+		vcu_gce_event(dev, "vdec_all_dram_req_done");
 	vcu->gce_codec_eid[VDEC_EVENT_6] =
-		cmdq_dev_get_event(dev, "vdec_ini_fetch_rdy");
+		vcu_gce_event(dev, "vdec_ini_fetch_rdy");
 	vcu->gce_codec_eid[VDEC_EVENT_7] =
-		cmdq_dev_get_event(dev, "vdec_process_flag");
+		vcu_gce_event(dev, "vdec_process_flag");
 	vcu->gce_codec_eid[VDEC_EVENT_8] =
-		cmdq_dev_get_event(dev, "vdec_search_start_code_done");
+		vcu_gce_event(dev, "vdec_search_start_code_done");
 	vcu->gce_codec_eid[VDEC_EVENT_9] =
-		cmdq_dev_get_event(dev, "vdec_ref_reorder_done");
+		vcu_gce_event(dev, "vdec_ref_reorder_done");
 	vcu->gce_codec_eid[VDEC_EVENT_10] =
-		cmdq_dev_get_event(dev, "vdec_wp_tble_done");
+		vcu_gce_event(dev, "vdec_wp_tble_done");
 	vcu->gce_codec_eid[VDEC_EVENT_11] =
-		cmdq_dev_get_event(dev, "vdec_count_sram_clr_done");
+		vcu_gce_event(dev, "vdec_count_sram_clr_done");
 	vcu->gce_codec_eid[VDEC_EVENT_15] =
-		cmdq_dev_get_event(dev, "vdec_gce_cnt_op_threshold");
+		vcu_gce_event(dev, "vdec_gce_cnt_op_threshold");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_0] =
-		cmdq_dev_get_event(dev, "vdec_lat_pic_start");
+		vcu_gce_event(dev, "vdec_lat_pic_start");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_1] =
-		cmdq_dev_get_event(dev, "vdec_lat_decode_done");
+		vcu_gce_event(dev, "vdec_lat_decode_done");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_2] =
-		cmdq_dev_get_event(dev, "vdec_lat_pause");
+		vcu_gce_event(dev, "vdec_lat_pause");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_3] =
-		cmdq_dev_get_event(dev, "vdec_lat_dec_error");
+		vcu_gce_event(dev, "vdec_lat_dec_error");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_4] =
-		cmdq_dev_get_event(dev, "vdec_lat_mc_busy_overflow_timeout");
+		vcu_gce_event(dev, "vdec_lat_mc_busy_overflow_timeout");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_5] =
-		cmdq_dev_get_event(dev, "vdec_lat_all_dram_req_done");
+		vcu_gce_event(dev, "vdec_lat_all_dram_req_done");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_6] =
-		cmdq_dev_get_event(dev, "vdec_lat_ini_fetch_rdy");
+		vcu_gce_event(dev, "vdec_lat_ini_fetch_rdy");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_7] =
-		cmdq_dev_get_event(dev, "vdec_lat_process_flag");
+		vcu_gce_event(dev, "vdec_lat_process_flag");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_8] =
-		cmdq_dev_get_event(dev, "vdec_lat_search_start_code_done");
+		vcu_gce_event(dev, "vdec_lat_search_start_code_done");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_9] =
-		cmdq_dev_get_event(dev, "vdec_lat_ref_reorder_done");
+		vcu_gce_event(dev, "vdec_lat_ref_reorder_done");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_10] =
-		cmdq_dev_get_event(dev, "vdec_lat_wp_tble_done");
+		vcu_gce_event(dev, "vdec_lat_wp_tble_done");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_11] =
-		cmdq_dev_get_event(dev, "vdec_lat_count_sram_clr_done");
+		vcu_gce_event(dev, "vdec_lat_count_sram_clr_done");
 	vcu->gce_codec_eid[VDEC_LAT_EVENT_15] =
-		cmdq_dev_get_event(dev, "vdec_lat_gce_cnt_op_threshold");
+		vcu_gce_event(dev, "vdec_lat_gce_cnt_op_threshold");
 
 	vcu->gce_codec_eid[VENC_EOF] =
-		cmdq_dev_get_event(dev, "venc_eof");
+		vcu_gce_event(dev, "venc_eof");
 	vcu->gce_codec_eid[VENC_CMDQ_PAUSE_DONE] =
-		cmdq_dev_get_event(dev, "venc_cmdq_pause_done");
+		vcu_gce_event(dev, "venc_cmdq_pause_done");
 	vcu->gce_codec_eid[VENC_MB_DONE] =
-		cmdq_dev_get_event(dev, "venc_mb_done");
+		vcu_gce_event(dev, "venc_mb_done");
 	vcu->gce_codec_eid[VENC_128BYTE_CNT_DONE] =
-		cmdq_dev_get_event(dev, "venc_128B_cnt_done");
+		vcu_gce_event(dev, "venc_128B_cnt_done");
 	vcu->gce_codec_eid[VENC_EOF_C1] =
-		cmdq_dev_get_event(dev, "venc_eof_c1");
+		vcu_gce_event(dev, "venc_eof_c1");
 	vcu->gce_codec_eid[VENC_WP_2ND_DONE] =
-		cmdq_dev_get_event(dev, "venc_wp_2nd_done");
+		vcu_gce_event(dev, "venc_wp_2nd_done");
 	vcu->gce_codec_eid[VENC_WP_3ND_DONE] =
-		cmdq_dev_get_event(dev, "venc_wp_3nd_done");
+		vcu_gce_event(dev, "venc_wp_3nd_done");
 	vcu->gce_codec_eid[VENC_SPS_DONE] =
-		cmdq_dev_get_event(dev, "venc_sps_done");
+		vcu_gce_event(dev, "venc_sps_done");
 	vcu->gce_codec_eid[VENC_PPS_DONE] =
-		cmdq_dev_get_event(dev, "venc_pps_done");
+		vcu_gce_event(dev, "venc_pps_done");
 
 	for (i = 0; i < (int)VCU_CODEC_MAX; i++) {
 		vcu->gce_cmds[i] = devm_kzalloc(dev,
