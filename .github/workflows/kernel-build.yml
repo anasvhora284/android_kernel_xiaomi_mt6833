@@ -32,6 +32,14 @@ jobs:
           fetch-depth: 1
           submodules: true
 
+      - name: KernelSU patch (DMA-BUF heaps for Codec2 on Android 17)
+        run: |
+          # BakaSU refuses to build unless it is a real git submodule, so the patch is applied on top of the
+          # public commit the submodule points at.
+          git -C KernelSU apply --check ../.github/patches/kernelsu-dma-heaps.patch
+          git -C KernelSU apply ../.github/patches/kernelsu-dma-heaps.patch
+          git -C KernelSU diff --stat
+
       - name: Host tools
         run: |
           sudo apt-get update
